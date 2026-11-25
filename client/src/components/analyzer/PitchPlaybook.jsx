@@ -37,7 +37,7 @@ function Label({ children, className = 'text-slate-400' }) {
 
 export default function PitchPlaybook({ lead, onLeadUpdate }) {
   const p = lead.pitchPlaybook;
-  const [lang, setLang] = useState(p?.language || 'hinglish');
+  const [lang, setLang] = useState(p?.language || 'english');
   const [loading, setLoading] = useState(false);
   const [openObj, setOpenObj] = useState(0);
 

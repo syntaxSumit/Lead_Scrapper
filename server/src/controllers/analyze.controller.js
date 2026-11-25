@@ -22,7 +22,7 @@ async function analyze(req, res, next) {
 
     // Pitch playbook from the finished audit. A failure here never loses the audit itself.
     if (!analysis.error) {
-      const language = LANGS.includes(req.body?.language) ? req.body.language : (lead.pitchPlaybook?.language || 'hinglish');
+      const language = LANGS.includes(req.body?.language) ? req.body.language : 'english';
       try {
         lead.pitchPlaybook = await externalApiQueue(() => generatePitchPlaybook({ lead: { ...lead.toObject(), analysis }, language }));
       } catch (e) {
@@ -42,7 +42,7 @@ async function pitch(req, res, next) {
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
     if (!lead.analysis || lead.analysis.error) return res.status(400).json({ error: 'Run the audit first' });
 
-    const language = LANGS.includes(req.body?.language) ? req.body.language : 'hinglish';
+    const language = LANGS.includes(req.body?.language) ? req.body.language : 'english';
     lead.pitchPlaybook = await externalApiQueue(() => generatePitchPlaybook({ lead: lead.toObject(), language }));
     await lead.save();
     res.json(lead);

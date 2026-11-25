@@ -7,7 +7,7 @@ const { generateJSON } = require('./ai.service');
 const LANG_INSTRUCTION = {
   hinglish: 'Write every customer-facing line (openingHook, objection responses, closingAsk, followUps, firstMessage) in Hinglish: casual Hindi + English in Roman script, the way a local shop owner chats on WhatsApp. Coaching notes can stay in simple English.',
   hindi: 'Write every customer-facing line (openingHook, objection responses, closingAsk, followUps, firstMessage) in polite Hindi (Devanagari). Coaching notes can stay in simple English.',
-  english: 'Write everything in simple, warm Indian English. No corporate jargon.',
+  english: 'Write EVERYTHING in clean, warm, simple English only. Strictly NO Hindi or Hinglish words anywhere. No corporate jargon.',
 };
 
 const FAILING_LABELS = {
@@ -41,8 +41,8 @@ function auditFacts(lead) {
   };
 }
 
-async function generatePitchPlaybook({ lead, language = 'hinglish' }) {
-  if (!LANG_INSTRUCTION[language]) language = 'hinglish';
+async function generatePitchPlaybook({ lead, language = 'english' }) {
+  if (!LANG_INSTRUCTION[language]) language = 'english';
   const f = auditFacts(lead);
   const agency = process.env.AGENCY_NAME || 'make4yu';
   const agencyUrl = process.env.AGENCY_URL || 'https://make4yu.com';
@@ -57,7 +57,7 @@ CRITICAL REQUIREMENTS:
 - Clearly establish who you are and where you are speaking from: identify as speaking from "${agency}" web agency (${agencyUrl}).
 - The closing ask and value proposition MUST pitch our core risk-free offer: "${offer}".
 - Always offer the 2 free sample mockups upfront before asking for any commitment or money.
-- firstMessage MUST use clean WhatsApp formatting: double line breaks (\\n\\n) between paragraphs, bold (*word*), bullet points with emojis, and end with the sign-off: Best regards,\\n*Team ${agency}*\\n🌐 ${agencyUrl}
+- firstMessage MUST be a SHORT, punchy WhatsApp pitch (strictly 40–60 words max) with clean double line breaks (\\n\\n), clean dot bullets (•) for the 2 free sample designs offer, no unnecessary emojis, mentioning ${agencyUrl}, and ending on an easy question.
 
 Business: ${lead.name}
 Category: ${lead.category || 'local business'}
@@ -82,7 +82,7 @@ Rules: be respectful (never insult their current site — frame as "missed custo
 
 Return ONLY valid JSON with exactly these keys:
 {
-  "callerIntro": "exact 1-line script for who you are and where you are speaking from (e.g. 'Hello, main [Name] baat kar raha hoon ${agency} web agency se...')",
+  "callerIntro": "exact 1-line script for who you are and where you are speaking from (e.g. 'Hi, I am [Name] calling from ${agency} web agency (${agencyUrl})...')",
   "summary": "one sentence: the core strategy for this lead",
   "temperature": "hot | warm | cold — how ready they likely are, with a 5-word reason",
   "decisionMaker": "who to ask for and how to reach them (owner/manager, front desk etc.)",
@@ -103,7 +103,7 @@ Return ONLY valid JSON with exactly these keys:
     { "day": 5, "channel": "...", "message": "..." }
   ],
   "avoid": ["things NOT to say to this business"],
-  "firstMessage": "complete ready-to-send first WhatsApp message introducing who you are from ${agency}, with line breaks (\\n\\n), bullet points for the 2 free sample designs offer, ending with an easy question and sign-off with ${agencyUrl} (under 95 words)"
+  "firstMessage": "short, crisp ready-to-send WhatsApp pitch (40–60 words max) introducing ${agency} (${agencyUrl}), 1 specific audit observation, clean dot bullets (•) for the 2 free sample designs offer, and an easy closing question"
 }
 Give 3–4 talkingPoints and 4–5 objections.`;
 
