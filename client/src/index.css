@@ -4,6 +4,7 @@
 
 @layer base {
   html {
+    color-scheme: dark;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     letter-spacing: -0.011em;
     -webkit-font-smoothing: antialiased;
