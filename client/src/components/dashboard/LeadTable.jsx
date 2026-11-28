@@ -223,15 +223,27 @@ export default function LeadTable({
                   <div className="font-semibold text-slate-100 truncate max-w-[200px] group-hover:text-emerald-300 transition-colors">
                     {lead.name}
                   </div>
-                  {lead.phone && (
-                    <a
-                      href={`tel:${lead.phone}`}
-                      className="text-xs text-slate-400 hover:text-emerald-400 transition-colors font-mono"
-                      onClick={e => e.stopPropagation()}
-                    >
-                      {lead.phone}
-                    </a>
-                  )}
+                  <div className="flex flex-col gap-0.5 mt-0.5">
+                    {lead.phone && (
+                      <a
+                        href={`tel:${lead.phone}`}
+                        className="text-xs text-slate-400 hover:text-emerald-400 transition-colors font-mono"
+                        onClick={e => e.stopPropagation()}
+                      >
+                        {lead.phone}
+                      </a>
+                    )}
+                    {lead.email && (
+                      <a
+                        href={`mailto:${lead.email}`}
+                        className="text-[11px] text-emerald-300/80 hover:text-emerald-300 transition-colors truncate max-w-[190px]"
+                        onClick={e => e.stopPropagation()}
+                        title={lead.email}
+                      >
+                        {lead.email}
+                      </a>
+                    )}
+                  </div>
                 </td>
                 <td className="px-3.5 py-3 text-slate-400 text-xs capitalize">{lead.category || '—'}</td>
                 <td className="px-3.5 py-3">

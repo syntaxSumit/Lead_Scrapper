@@ -4,6 +4,7 @@ const dns = require('dns').promises;
 const robotsParser = require('robots-parser');
 const { generateJSON } = require('./ai.service');
 const { externalApiQueue } = require('../middleware/rateLimit');
+const { extractEmail } = require('./websiteDetect.service');
 
 // ── SSRF Protection ───────────────────────────────────────────────────────────
 const PRIVATE_IP_REGEX = /^(10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|::1$|fc00:|fd)/;
@@ -197,7 +198,8 @@ async function analyzeWebsite(lead) {
     callAIWebsite({ lead, html: safeHtml, checks, pageSpeed })
   );
 
-  return { ...aiResult, checks, pageSpeed, analyzedAt: new Date() };
+  const extractedEmail = extractEmail(html);
+  return { ...aiResult, checks, pageSpeed, extractedEmail, analyzedAt: new Date() };
 }
 
 module.exports = { analyzeWebsite };

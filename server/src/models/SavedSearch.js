@@ -5,6 +5,7 @@ const savedSearchSchema = new mongoose.Schema({
   query:    String,
   location: String,
   state:    String,
+  country:  String,
   radius:   Number,
   limit:    Number,
   category: String,

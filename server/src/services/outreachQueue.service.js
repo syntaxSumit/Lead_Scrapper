@@ -35,7 +35,7 @@ function randomDelay(min, max) {
  * @param {string[]} opts.targets - ['NO_WEBSITE', 'BROKEN'] etc
  * @param {string} opts.userId - authenticated user's _id
  */
-async function startCampaign({ language = 'hinglish', delayMin = 30, delayMax = 55, maxCount = 30, targets = ['NO_WEBSITE', 'BROKEN'], userId }) {
+async function startCampaign({ language = 'english', delayMin = 30, delayMax = 55, maxCount = 30, targets = ['NO_WEBSITE', 'BROKEN'], userId }) {
   if (campaign.running) throw new Error('Campaign already running');
 
   const waStatus = getStatus();

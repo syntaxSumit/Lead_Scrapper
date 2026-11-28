@@ -37,7 +37,31 @@ export function pipelineBg(status) {
   return map[status] || map.NEW;
 }
 
+export function normalizeWaDigits(phone) {
+  if (!phone) return '';
+  const trimmed = String(phone).trim();
+  const hasPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/\D/g, '');
+  if (hasPlus) return digits.length >= 8 && digits.length <= 15 ? digits : '';
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+    return digits.length >= 8 && digits.length <= 15 ? digits : '';
+  }
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (digits.length === 10) digits = '91' + digits;
+  return digits.length >= 10 && digits.length <= 15 ? digits : '';
+}
+
 export function waLink(phone, message) {
-  const num = (phone || '').replace(/\D/g, '');
+  const num = normalizeWaDigits(phone);
+  if (!num) return '#';
   return `https://wa.me/${num}?text=${encodeURIComponent(message || '')}`;
+}
+
+export function mailtoLink({ to = '', subject = '', body = '' }) {
+  return `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+export function gmailLink({ to = '', subject = '', body = '' }) {
+  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

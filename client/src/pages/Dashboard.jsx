@@ -153,6 +153,7 @@ export default function Dashboard() {
         onClose={() => setOutreachLead(null)}
         lead={outreachLead}
         onLeadUpdate={handleLeadUpdate}
+        waConnected={waConnected}
       />
 
       <AutoOutreachModal

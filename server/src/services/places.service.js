@@ -2,7 +2,7 @@ const axios = require('axios');
 const crypto = require('crypto');
 const Lead = require('../models/Lead');
 const SeenPlace = require('../models/SeenPlace');
-const { detectWebsiteStatus } = require('./websiteDetect.service');
+const { detectWebsiteInfo } = require('./websiteDetect.service');
 const { computeLeadScore } = require('./scoring.service');
 const { externalApiQueue } = require('../middleware/rateLimit');
 
@@ -41,6 +41,7 @@ async function searchPlaces({
   query,
   location,
   state,
+  country,
   lat,
   lng,
   radius = 50000,
@@ -70,6 +71,7 @@ async function searchPlaces({
     'places.id',
     'places.displayName',
     'places.formattedAddress',
+    'places.internationalPhoneNumber',
     'places.nationalPhoneNumber',
     'places.rating',
     'places.userRatingCount',
@@ -80,15 +82,20 @@ async function searchPlaces({
     'places.regularOpeningHours',
   ];
 
-  // Build full geographic search location string (combining City and State if provided)
-  let fullLocation = '';
-  if (location && state) {
-    fullLocation = `${location}, ${state}`;
-  } else if (state) {
-    fullLocation = `${state}, India`;
-  } else if (location) {
-    fullLocation = location;
+  // Build geographic location string (City, State/Region, Country)
+  const effectiveCountry = country || (state ? 'India' : '');
+  const locParts = [];
+  if (location) locParts.push(location.trim());
+  if (state && (!location || !location.toLowerCase().includes(state.toLowerCase()))) {
+    locParts.push(state.trim());
   }
+  if (effectiveCountry) {
+    const joinedSoFar = locParts.join(', ').toLowerCase();
+    if (!joinedSoFar.includes(effectiveCountry.toLowerCase())) {
+      locParts.push(effectiveCountry.trim());
+    }
+  }
+  const fullLocation = locParts.join(', ');
 
   const isNearby = lat != null && lng != null;
   const places = [];
@@ -159,12 +166,12 @@ async function searchPlaces({
       seenSet.add(p.id);
     }
 
-    // Probe website status concurrently for this batch (3s fast probe)
+    // Probe website status & extract public contact email concurrently (3s fast probe)
     const probedBatch = await Promise.all(
       freshBatch.map(async p => {
         const websiteUrl = p.websiteUri || null;
-        const websiteStatus = await detectWebsiteStatus(websiteUrl);
-        return { ...p, websiteStatus, probedWebsiteUrl: websiteUrl };
+        const { status: websiteStatus, email } = await detectWebsiteInfo(websiteUrl);
+        return { ...p, websiteStatus, email, probedWebsiteUrl: websiteUrl };
       })
     );
 
@@ -241,7 +248,9 @@ async function searchPlaces({
         name:        p.displayName?.text || 'Unknown',
         category:    category || query,
         address:     p.formattedAddress,
-        phone:       p.nationalPhoneNumber,
+        country:     effectiveCountry || undefined,
+        phone:       p.internationalPhoneNumber || p.nationalPhoneNumber,
+        email:       p.email || undefined,
         rating:      p.rating,
         reviewCount: p.userRatingCount,
         mapsUrl:     p.googleMapsUri,

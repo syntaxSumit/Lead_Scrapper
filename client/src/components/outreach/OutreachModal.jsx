@@ -1,31 +1,66 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Modal from '../ui/Modal.jsx';
 import Button from '../ui/Button.jsx';
 import Select from '../ui/Select.jsx';
 import Spinner from '../ui/Spinner.jsx';
+import { IconMail, IconWhatsApp, IconSend, IconSparkles, IconCheck } from '../ui/Icons.jsx';
 import { generateOutreach } from '../../api/outreach.js';
-import { waLink } from '../../utils/format.js';
+import { updateLead } from '../../api/leads.js';
+import { sendSingleWA, getWAStatus } from '../../api/whatsapp.js';
+import { waLink, mailtoLink, gmailLink } from '../../utils/format.js';
 import toast from 'react-hot-toast';
 
 const LANGUAGES = [
-  { value: 'hinglish', label: 'Hinglish (Casual & Relatable)' },
+  { value: 'english', label: 'English (Global & Professional)' },
+  { value: 'hinglish', label: 'Hinglish (Casual Mix)' },
   { value: 'hindi', label: 'Hindi (Formal Devanagari)' },
-  { value: 'english', label: 'English (Professional & Clear)' },
 ];
 
-export default function OutreachModal({ open, onClose, lead, onLeadUpdate }) {
-  const [lang, setLang] = useState('hinglish');
+export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waConnected = false }) {
+  const [lang, setLang] = useState('english');
   const [activeTab, setActiveTab] = useState('whatsapp');
   const [loading, setLoading] = useState(false);
+  const [sendingWA, setSendingWA] = useState(false);
+  const [isWaReady, setIsWaReady] = useState(waConnected);
+
+  const [waText, setWaText] = useState('');
+  const [emailTo, setEmailTo] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+
+  useEffect(() => {
+    setIsWaReady(waConnected);
+    if (open && !waConnected) {
+      getWAStatus().then(r => setIsWaReady(Boolean(r.data?.connected))).catch(() => {});
+    }
+  }, [open, waConnected]);
+
+  useEffect(() => {
+    if (!lead) return;
+    setWaText(lead.outreach?.whatsapp || '');
+    setEmailTo(lead.email || '');
+    setEmailSubject(lead.outreach?.emailSubject || '');
+    setEmailBody(lead.outreach?.emailBody || '');
+    // If lead has email but no phone, open Email tab by default
+    if (!lead.phone && lead.email) setActiveTab('email');
+    else setActiveTab('whatsapp');
+  }, [lead?._id, lead?.outreach?.generatedAt, lead?.email]);
 
   if (!lead) return null;
 
   const outreach = lead.outreach;
+  const phone = lead.phone || '';
+  const waUrl = waLink(phone, waText);
+  const mailtoUrl = emailSubject ? mailtoLink({ to: emailTo, subject: emailSubject, body: emailBody }) : '#';
+  const gmailUrl = emailSubject ? gmailLink({ to: emailTo, subject: emailSubject, body: emailBody }) : '#';
 
   async function handleGenerate() {
     setLoading(true);
     try {
       const { data } = await generateOutreach(lead._id, lang);
+      setWaText(data.outreach?.whatsapp || '');
+      setEmailSubject(data.outreach?.emailSubject || '');
+      setEmailBody(data.outreach?.emailBody || '');
       onLeadUpdate?.({ ...lead, outreach: data.outreach });
       toast.success('Generated tailored outreach pitch');
     } catch {
@@ -35,73 +70,107 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate }) {
     }
   }
 
+  async function handleSendConnectedWA() {
+    if (!phone) return toast.error('No phone number available for this lead');
+    if (!waText.trim()) return toast.error('Generate or type a message first');
+    setSendingWA(true);
+    try {
+      const { data } = await sendSingleWA({ leadId: lead._id, phone, message: waText });
+      if (data.lead) onLeadUpdate?.(data.lead);
+      toast.success(`WhatsApp sent to ${lead.name}`);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not send via connected WhatsApp');
+    } finally {
+      setSendingWA(false);
+    }
+  }
+
+  async function handleMarkContacted(channel) {
+    try {
+      const { data } = await updateLead(lead._id, {
+        pipelineStatus: 'CONTACTED',
+        email: emailTo || undefined,
+        notes: lead.notes || `Contacted via ${channel}`,
+      });
+      onLeadUpdate?.(data);
+      toast.success(`Marked contacted via ${channel}`);
+    } catch {
+      toast.error('Could not update lead status');
+    }
+  }
+
   function copyText(text) {
     if (!text) return;
     navigator.clipboard.writeText(text);
     toast.success('Copied to clipboard');
   }
 
-  const phone = lead.phone || '';
-  const waUrl = waLink(phone, outreach?.whatsapp || '');
-  const mailtoUrl = outreach?.emailSubject
-    ? `mailto:?subject=${encodeURIComponent(outreach.emailSubject)}&body=${encodeURIComponent(outreach.emailBody || '')}`
-    : '#';
-
   return (
-    <Modal open={open} onClose={onClose} title={`Outreach Assistant — ${lead.name}`} size="lg">
+    <Modal open={open} onClose={onClose} title={`Outreach — ${lead.name}`} size="lg">
       <div className="space-y-4">
         {/* Language selector & trigger */}
-        <div className="flex flex-col sm:flex-row items-end gap-3 bg-surface2 p-3 rounded-xl border border-border">
+        <div className="flex flex-col sm:flex-row items-end gap-3 bg-surface2 p-3.5 rounded-xl border border-border">
           <div className="flex-1 w-full">
             <Select
-              label="Tone / Language"
+              label="Pitch Language"
               options={LANGUAGES}
               value={lang}
               onChange={e => setLang(e.target.value)}
             />
           </div>
-          <Button onClick={handleGenerate} disabled={loading} className="w-full sm:w-auto">
-            {loading ? <><Spinner size={4} /> Crafting AI Pitch…</> : '✨ Generate Scripts'}
+          <Button onClick={handleGenerate} disabled={loading} className="w-full sm:w-auto h-[42px]">
+            {loading ? <><Spinner size={4} /> Crafting Pitch…</> : <><IconSparkles className="w-4 h-4" /> Generate Pitch</>}
           </Button>
         </div>
 
         {!outreach ? (
           <div className="text-center py-8 text-slate-400 text-sm">
-            Click "Generate Scripts" above to generate tailored outreach for WhatsApp, Email, and Phone.
+            Click &ldquo;Generate Pitch&rdquo; above to draft a tailored WhatsApp, Email, and Call script.
           </div>
         ) : (
           <div className="space-y-3">
             {/* Tab navigation */}
-            <div className="flex border-b border-border text-xs font-medium">
+            <div role="tablist" className="flex border-b border-border text-xs font-medium">
               <button
-                className={`px-4 py-2 border-b-2 transition-colors ${
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'whatsapp'}
+                className={`px-4 py-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
                   activeTab === 'whatsapp'
-                    ? 'border-emerald-500 text-emerald-400'
+                    ? 'border-emerald-500 text-emerald-300'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
                 onClick={() => setActiveTab('whatsapp')}
               >
-                💬 WhatsApp ({lead.phone ? 'Phone Available' : 'No Phone'})
+                <IconWhatsApp className="w-3.5 h-3.5" />
+                <span>WhatsApp ({phone ? phone : 'No Phone'})</span>
               </button>
               <button
-                className={`px-4 py-2 border-b-2 transition-colors ${
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'email'}
+                className={`px-4 py-2.5 border-b-2 transition-colors flex items-center gap-1.5 ${
                   activeTab === 'email'
-                    ? 'border-emerald-500 text-emerald-400'
+                    ? 'border-emerald-500 text-emerald-300'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
                 onClick={() => setActiveTab('email')}
               >
-                ✉️ Email Pitch
+                <IconMail className="w-3.5 h-3.5" />
+                <span>Email {emailTo ? `(${emailTo})` : ''}</span>
               </button>
               <button
-                className={`px-4 py-2 border-b-2 transition-colors ${
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'phone'}
+                className={`px-4 py-2.5 border-b-2 transition-colors ${
                   activeTab === 'phone'
-                    ? 'border-emerald-500 text-emerald-400'
+                    ? 'border-emerald-500 text-emerald-300'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
                 onClick={() => setActiveTab('phone')}
               >
-                📞 Cold Call Script
+                Call Script
               </button>
             </div>
 
@@ -109,27 +178,36 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate }) {
             {activeTab === 'whatsapp' && (
               <div className="space-y-3">
                 <textarea
-                  readOnly
-                  rows={5}
-                  value={outreach.whatsapp || ''}
-                  className="input font-sans text-xs resize-none"
+                  rows={6}
+                  value={waText}
+                  onChange={e => setWaText(e.target.value)}
+                  className="input font-sans text-xs w-full leading-relaxed"
+                  aria-label="WhatsApp message"
                 />
-                <div className="flex flex-wrap gap-2 justify-end">
-                  <Button size="sm" variant="secondary" onClick={() => copyText(outreach.whatsapp)}>
-                    📋 Copy Text
+                <div className="flex flex-wrap gap-2 justify-end items-center">
+                  <Button size="sm" variant="secondary" onClick={() => copyText(waText)}>
+                    Copy Text
                   </Button>
                   {phone ? (
-                    <a
-                      href={waUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-primary text-xs flex items-center gap-1.5"
-                    >
-                      🚀 Open WhatsApp (wa.me)
-                    </a>
+                    <>
+                      {isWaReady && (
+                        <Button size="sm" variant="primary" onClick={handleSendConnectedWA} disabled={sendingWA}>
+                          {sendingWA ? <><Spinner size={3} /> Sending…</> : <><IconSend className="w-3.5 h-3.5" /> Send via WhatsApp</>}
+                        </Button>
+                      )}
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => handleMarkContacted('WhatsApp')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/30 transition-colors"
+                      >
+                        <IconWhatsApp className="w-3.5 h-3.5" /> Open wa.me
+                      </a>
+                    </>
                   ) : (
-                    <span className="text-xs text-amber-400 self-center">
-                      No phone number on record for direct chat
+                    <span className="text-xs text-amber-400">
+                      No phone number listed — use the Email tab instead.
                     </span>
                   )}
                 </div>
@@ -140,32 +218,63 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate }) {
             {activeTab === 'email' && (
               <div className="space-y-3">
                 <div>
-                  <label className="text-xs text-slate-400 font-medium">Subject</label>
+                  <label className="text-xs text-slate-400 font-medium block mb-1">Client Email (To)</label>
                   <input
-                    readOnly
-                    value={outreach.emailSubject || ''}
-                    className="input text-xs font-medium"
+                    type="email"
+                    placeholder="Enter or verify client email (auto-extracted when available on website)…"
+                    value={emailTo}
+                    onChange={e => setEmailTo(e.target.value)}
+                    className="input text-xs w-full"
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-400 font-medium">Body</label>
-                  <textarea
-                    readOnly
-                    rows={7}
-                    value={outreach.emailBody || ''}
-                    className="input text-xs font-sans resize-none"
+                  <label className="text-xs text-slate-400 font-medium block mb-1">Subject</label>
+                  <input
+                    value={emailSubject}
+                    onChange={e => setEmailSubject(e.target.value)}
+                    className="input text-xs font-medium w-full"
                   />
                 </div>
-                <div className="flex flex-wrap gap-2 justify-end">
+                <div>
+                  <label className="text-xs text-slate-400 font-medium block mb-1">Body</label>
+                  <textarea
+                    rows={7}
+                    value={emailBody}
+                    onChange={e => setEmailBody(e.target.value)}
+                    className="input text-xs font-sans w-full leading-relaxed"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2 justify-end items-center">
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => copyText(`${outreach.emailSubject}\n\n${outreach.emailBody}`)}
+                    onClick={() => copyText(`To: ${emailTo}\nSubject: ${emailSubject}\n\n${emailBody}`)}
                   >
-                    📋 Copy All
+                    Copy Email
                   </Button>
-                  <a href={mailtoUrl} className="btn-primary text-xs flex items-center gap-1.5">
-                    ✉️ Open Email App
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => handleMarkContacted('Email')}
+                    title="Save email & mark lead as Contacted"
+                  >
+                    <IconCheck className="w-3.5 h-3.5 text-emerald-400" /> Mark Contacted
+                  </Button>
+                  <a
+                    href={mailtoUrl}
+                    onClick={() => handleMarkContacted('Email')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#122c22] hover:bg-[#18382c] text-emerald-100 border border-emerald-500/25 transition-colors"
+                  >
+                    <IconMail className="w-3.5 h-3.5" /> Mail App
+                  </a>
+                  <a
+                    href={gmailUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => handleMarkContacted('Gmail')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-sm border border-emerald-400/30 transition-all"
+                  >
+                    <IconMail className="w-3.5 h-3.5" /> Open in Gmail
                   </a>
                 </div>
               </div>
@@ -177,16 +286,19 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate }) {
                 <p className="text-xs text-slate-400">
                   30-second conversational opening script targeted to {lead.name}:
                 </p>
-                <div className="bg-surface2 p-3 rounded-lg border border-border text-xs text-slate-200 leading-relaxed font-sans whitespace-pre-wrap">
+                <div className="bg-surface2 p-3.5 rounded-xl border border-border text-xs text-slate-200 leading-relaxed font-sans whitespace-pre-wrap">
                   {outreach.callScript}
                 </div>
                 <div className="flex flex-wrap gap-2 justify-end">
                   <Button size="sm" variant="secondary" onClick={() => copyText(outreach.callScript)}>
-                    📋 Copy Script
+                    Copy Script
                   </Button>
                   {phone && (
-                    <a href={`tel:${phone}`} className="btn-primary text-xs flex items-center gap-1.5">
-                      📞 Call {phone}
+                    <a
+                      href={`tel:${phone}`}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-gradient-to-r from-emerald-600 to-teal-600 text-white border border-emerald-400/30"
+                    >
+                      Call {phone}
                     </a>
                   )}
                 </div>

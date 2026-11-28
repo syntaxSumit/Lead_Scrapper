@@ -76,18 +76,26 @@ function getStatus() {
 }
 
 /**
- * Normalize Indian phone number to WhatsApp JID format
- * "098765 43210" or "+91 9876543210" -> "919876543210@s.whatsapp.net"
+ * Normalize Indian or international phone number to WhatsApp JID format.
+ * Numbers starting with "+" keep their country code as-is (e.g. "+1 415 555 1234", "+65 6123 4567").
+ * Bare 10-digit numbers without "+" default to India (+91) for backward compatibility.
  */
 function normalizePhone(raw) {
   if (!raw) return null;
-  let digits = raw.replace(/\D/g, '');
-  // Remove leading 0
+  const trimmed = String(raw).trim();
+  const hasPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/\D/g, '');
+
+  if (hasPlus) {
+    return digits.length >= 8 && digits.length <= 15 ? `${digits}@s.whatsapp.net` : null;
+  }
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+    return digits.length >= 8 && digits.length <= 15 ? `${digits}@s.whatsapp.net` : null;
+  }
   if (digits.startsWith('0')) digits = digits.slice(1);
-  // Add India country code if missing
   if (digits.length === 10) digits = '91' + digits;
-  // If starts with 91 and total is 12, good
-  if (digits.length < 10) return null;
+  if (digits.length < 10 || digits.length > 15) return null;
   return digits + '@s.whatsapp.net';
 }
 

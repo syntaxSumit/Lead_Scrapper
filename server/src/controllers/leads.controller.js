@@ -50,11 +50,12 @@ async function getLead(req, res, next) {
 
 async function updateLead(req, res, next) {
   try {
-    const { pipelineStatus, notes, followUpDate } = req.body;
+    const { pipelineStatus, notes, followUpDate, email } = req.body;
     const update = {};
     if (pipelineStatus !== undefined) update.pipelineStatus = pipelineStatus;
     if (notes          !== undefined) update.notes          = notes;
     if (followUpDate   !== undefined) update.followUpDate   = followUpDate;
+    if (email          !== undefined) update.email          = typeof email === 'string' ? email.trim() : email;
 
     // BOLA fix: scope to current user
     const lead = await Lead.findOneAndUpdate(

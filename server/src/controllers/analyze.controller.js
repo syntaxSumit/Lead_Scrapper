@@ -12,19 +12,22 @@ async function analyze(req, res, next) {
     const lead = await Lead.findOne({ _id: req.params.id, userId: req.user._id });
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
-    const analysis = await analyzeWebsite(lead.toObject());
-    lead.analysis = analysis;
+    const { extractedEmail, ...analysisData } = await analyzeWebsite(lead.toObject());
+    lead.analysis = analysisData;
+    if (extractedEmail && !lead.email) {
+      lead.email = extractedEmail;
+    }
 
     // Re-score now that we have site quality data
-    const scores = computeLeadScore({ ...lead.toObject(), analysis });
+    const scores = computeLeadScore({ ...lead.toObject(), analysis: analysisData });
     lead.leadScore  = scores.leadScore;
     lead.scoreLabel = scores.scoreLabel;
 
     // Pitch playbook from the finished audit. A failure here never loses the audit itself.
-    if (!analysis.error) {
+    if (!analysisData.error) {
       const language = LANGS.includes(req.body?.language) ? req.body.language : 'english';
       try {
-        lead.pitchPlaybook = await externalApiQueue(() => generatePitchPlaybook({ lead: { ...lead.toObject(), analysis }, language }));
+        lead.pitchPlaybook = await externalApiQueue(() => generatePitchPlaybook({ lead: { ...lead.toObject(), analysis: analysisData }, language }));
       } catch (e) {
         console.error('[pitch] playbook failed:', e.message);
       }

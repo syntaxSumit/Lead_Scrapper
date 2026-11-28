@@ -7,9 +7,9 @@ import Spinner from '../ui/Spinner.jsx';
 import { startCampaign, getCampaignStatus, stopCampaign } from '../../api/whatsapp.js';
 
 const LANGUAGES = [
+  { value: 'english', label: 'English (Global & Professional)' },
   { value: 'hinglish', label: 'Hinglish (Casual Mix)' },
   { value: 'hindi', label: 'Hindi (Formal)' },
-  { value: 'english', label: 'English' },
 ];
 
 const TARGET_OPTIONS = [
@@ -19,7 +19,7 @@ const TARGET_OPTIONS = [
 ];
 
 export default function AutoOutreachModal({ open, onClose, waConnected, leadsCount }) {
-  const [language, setLanguage] = useState('hinglish');
+  const [language, setLanguage] = useState('english');
   const [delayMin, setDelayMin] = useState(30);
   const [delayMax, setDelayMax] = useState(55);
   const [maxCount, setMaxCount] = useState(30);

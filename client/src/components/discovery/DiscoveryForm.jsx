@@ -4,11 +4,28 @@ import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Select from '../ui/Select.jsx';
 import Spinner from '../ui/Spinner.jsx';
-import { IconSearch, IconMapPin, IconSparkles, IconSave, IconFlame } from '../ui/Icons.jsx';
+import { IconGlobe, IconMapPin, IconSparkles, IconSave, IconFlame } from '../ui/Icons.jsx';
 import { saveSearch } from '../../api/places.js';
 
+const COUNTRIES = [
+  { value: 'India', label: 'India' },
+  { value: 'United States', label: 'United States (USA)' },
+  { value: 'United Kingdom', label: 'United Kingdom (UK)' },
+  { value: 'United Arab Emirates', label: 'United Arab Emirates (UAE)' },
+  { value: 'Canada', label: 'Canada' },
+  { value: 'Australia', label: 'Australia' },
+  { value: 'Germany', label: 'Germany' },
+  { value: 'Singapore', label: 'Singapore' },
+  { value: 'Saudi Arabia', label: 'Saudi Arabia' },
+  { value: 'France', label: 'France' },
+  { value: 'Netherlands', label: 'Netherlands' },
+  { value: 'Ireland', label: 'Ireland' },
+  { value: 'New Zealand', label: 'New Zealand' },
+  { value: 'other', label: 'Other Country…' },
+];
+
 const INDIAN_STATES = [
-  { value: '', label: 'Select State…' },
+  { value: '', label: 'All / Select State…' },
   { value: 'Delhi', label: 'Delhi / NCR' },
   { value: 'Maharashtra', label: 'Maharashtra' },
   { value: 'Karnataka', label: 'Karnataka' },
@@ -34,14 +51,6 @@ const INDIAN_STATES = [
   { value: 'Chandigarh', label: 'Chandigarh' },
   { value: 'Jammu and Kashmir', label: 'Jammu & Kashmir' },
   { value: 'Puducherry', label: 'Puducherry' },
-  { value: 'Tripura', label: 'Tripura' },
-  { value: 'Meghalaya', label: 'Meghalaya' },
-  { value: 'Manipur', label: 'Manipur' },
-  { value: 'Nagaland', label: 'Nagaland' },
-  { value: 'Arunachal Pradesh', label: 'Arunachal Pradesh' },
-  { value: 'Mizoram', label: 'Mizoram' },
-  { value: 'Sikkim', label: 'Sikkim' },
-  { value: 'Ladakh', label: 'Ladakh' },
 ];
 
 const CATEGORIES = [
@@ -61,8 +70,10 @@ const LEAD_COUNT_OPTIONS = [
   { value: '60', label: '60 leads (Max)' },
 ];
 
-export default function DiscoveryForm({ onResults, loading, onSearch }) {
+export default function DiscoveryForm({ loading, onSearch }) {
   const [form, setForm] = useState({
+    country: 'India',
+    customCountry: '',
     state: '',
     location: '',
     category: '',
@@ -78,6 +89,12 @@ export default function DiscoveryForm({ onResults, loading, onSearch }) {
   const [showSave, setShowSave]     = useState(false);
 
   const set = k => e => setForm(p => ({ ...p, [k]: e.target.value }));
+  const effectiveCountry = form.country === 'other' ? form.customCountry.trim() : form.country;
+
+  function handleCountryChange(e) {
+    const next = e.target.value;
+    setForm(p => ({ ...p, country: next, state: '' }));
+  }
 
   function useMyLocation() {
     if (!navigator.geolocation) return toast.error('Geolocation is not supported by your browser');
@@ -99,12 +116,8 @@ export default function DiscoveryForm({ onResults, loading, onSearch }) {
         setGeoLoading(false);
         if (err.code === 1) {
           toast.error('Location permission denied. Please allow location in your browser.');
-        } else if (err.code === 2) {
-          toast.error('Location unavailable. Please select your state or city.');
-        } else if (err.code === 3) {
-          toast.error('Location timed out. Please enter city or select state.');
         } else {
-          toast.error('Could not get location. Enter city manually.');
+          toast.error('Could not capture GPS. Select a country/city manually.');
         }
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
@@ -113,16 +126,17 @@ export default function DiscoveryForm({ onResults, loading, onSearch }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    const cat = form.category === 'other' ? form.customCategory : form.category;
+    const cat = form.category === 'other' ? form.customCategory.trim() : form.category;
     if (!cat) return toast.error('Please select a business category');
-    if (!form.state && !form.location && !form.lat) {
-      return toast.error('Please select a state, enter a city/area, or use GPS');
+    if (!effectiveCountry && !form.state && !form.location && !form.lat) {
+      return toast.error('Please select a country, state/city, or use GPS');
     }
 
     onSearch({
       category: cat,
-      state:    form.state || undefined,
-      location: form.location || undefined,
+      country:  form.useLocation ? undefined : (effectiveCountry || undefined),
+      state:    form.useLocation ? undefined : (form.state.trim() || undefined),
+      location: form.useLocation ? undefined : (form.location.trim() || undefined),
       lat:      form.lat || undefined,
       lng:      form.lng || undefined,
       onlyNeedWebsite: form.onlyNeedWebsite,
@@ -132,11 +146,12 @@ export default function DiscoveryForm({ onResults, loading, onSearch }) {
 
   async function handleSave() {
     if (!saveName.trim()) return toast.error('Enter a name for this search');
-    const cat = form.category === 'other' ? form.customCategory : form.category;
+    const cat = form.category === 'other' ? form.customCategory.trim() : form.category;
     try {
       await saveSearch({
-        name: saveName,
+        name: saveName.trim(),
         category: cat,
+        country: effectiveCountry,
         state: form.state,
         location: form.location,
         onlyNeedWebsite: form.onlyNeedWebsite,
@@ -149,68 +164,109 @@ export default function DiscoveryForm({ onResults, loading, onSearch }) {
     }
   }
 
+  const isIndia = form.country === 'India';
+
   return (
-    <div className="card-aesthetic rounded-2xl p-6 border border-white/[0.08] shadow-lg relative overflow-hidden">
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-            <IconSearch className="w-3.5 h-3.5" />
+    <section aria-label="Lead Discovery" className="card-aesthetic rounded-2xl p-6 border border-emerald-500/15 shadow-lg relative overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
+            <IconGlobe className="w-4 h-4" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold text-slate-100 tracking-tight">Discover Hot Leads Needing Websites</h2>
-            <p className="text-[11px] text-slate-400">Target established businesses with missing, broken, or social-only websites</p>
+            <h2 className="text-sm font-semibold text-slate-100 tracking-tight">
+              Discover Global &amp; Local Hot Leads
+            </h2>
+            <p className="text-xs text-slate-400">
+              Search businesses in India or abroad that need a website, then reach out via Email or WhatsApp
+            </p>
           </div>
         </div>
-        <span className="text-xs text-slate-400 font-mono hidden sm:inline">Google Places API</span>
+        <span className="text-[11px] text-emerald-300/80 font-mono px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 hidden sm:inline">
+          Worldwide Places API
+        </span>
       </div>
 
-      <form onSubmit={handleSubmit}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-          {/* State Selection */}
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Row 1: Geography (Country, State/Region, City) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           <div>
             <Select
-              label="State (India)"
-              options={INDIAN_STATES}
-              value={form.state}
-              onChange={set('state')}
+              label="Country"
+              options={COUNTRIES}
+              value={form.country}
+              onChange={handleCountryChange}
               disabled={form.useLocation}
             />
+            {form.country === 'other' && (
+              <Input
+                className="mt-2"
+                placeholder="Enter country (e.g. Spain, Japan)…"
+                value={form.customCountry}
+                onChange={set('customCountry')}
+                disabled={form.useLocation}
+              />
+            )}
           </div>
 
-          {/* City / Area Location */}
+          <div>
+            {isIndia ? (
+              <Select
+                label="State (India)"
+                options={INDIAN_STATES}
+                value={form.state}
+                onChange={set('state')}
+                disabled={form.useLocation}
+              />
+            ) : (
+              <Input
+                label="State / Region (Optional)"
+                placeholder="e.g. California, London, Dubai"
+                value={form.state}
+                onChange={set('state')}
+                disabled={form.useLocation}
+              />
+            )}
+          </div>
+
           <div>
             <Input
-              label={form.state ? 'City / Area (Optional)' : 'City / Area'}
-              placeholder={form.state ? `e.g. all of ${form.state} or city` : 'e.g. Lajpat Nagar, Delhi'}
+              label="City / Area (Optional)"
+              placeholder={isIndia ? 'e.g. Lajpat Nagar, Delhi' : 'e.g. Austin, Manchester, Marina'}
               value={form.location}
               onChange={set('location')}
               disabled={form.useLocation}
             />
-            <button
-              type="button"
-              onClick={useMyLocation}
-              className="text-xs text-emerald-400 hover:text-emerald-300 mt-1.5 flex items-center gap-1.5 transition-colors font-medium"
-            >
-              {geoLoading ? <Spinner size={3} /> : <IconMapPin className="w-3 h-3" />} Use my GPS location
-            </button>
-            {form.useLocation && (
-              <p className="text-xs text-emerald-400 mt-1 inline-flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                GPS: {form.lat?.toFixed(4)}, {form.lng?.toFixed(4)}
-                <button
-                  type="button"
-                  className="ml-1 text-slate-400 hover:text-rose-400 text-sm leading-none"
-                  onClick={() => setForm(p => ({ ...p, lat: null, lng: null, useLocation: false }))}
-                >
-                  ×
-                </button>
-              </p>
-            )}
+            <div className="flex items-center justify-between mt-1.5">
+              <button
+                type="button"
+                onClick={useMyLocation}
+                className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5 transition-colors font-medium focus:outline-none focus-visible:underline"
+              >
+                {geoLoading ? <Spinner size={3} /> : <IconMapPin className="w-3.5 h-3.5" />} Use my GPS location
+              </button>
+              {form.useLocation && (
+                <span className="text-xs text-emerald-300 inline-flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                  GPS: {form.lat?.toFixed(3)}, {form.lng?.toFixed(3)}
+                  <button
+                    type="button"
+                    aria-label="Clear GPS location"
+                    className="ml-1 text-slate-400 hover:text-rose-400 text-sm leading-none"
+                    onClick={() => setForm(p => ({ ...p, lat: null, lng: null, useLocation: false }))}
+                  >
+                    ×
+                  </button>
+                </span>
+              )}
+            </div>
           </div>
+        </div>
 
-          {/* Category */}
+        {/* Row 2: Business Category, Lead Count + Filter, Submit */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-end">
           <div>
             <Select
-              label="Category"
+              label="Business Category"
               options={CATEGORIES}
               value={form.category}
               onChange={set('category')}
@@ -218,62 +274,65 @@ export default function DiscoveryForm({ onResults, loading, onSearch }) {
             {form.category === 'other' && (
               <Input
                 className="mt-2"
-                placeholder="Custom category…"
+                placeholder="Custom category (e.g. roofing, medspa)…"
                 value={form.customCategory}
                 onChange={set('customCategory')}
               />
             )}
           </div>
 
-          {/* Number of Leads + Hot Leads Filter Toggle */}
-          <div className="flex flex-col justify-between">
+          <div>
             <Select
               label="How Many Leads?"
               options={LEAD_COUNT_OPTIONS}
               value={form.limit}
               onChange={set('limit')}
             />
-            <label className="flex items-center gap-2 mt-2.5 cursor-pointer select-none text-xs text-emerald-300 font-medium bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 rounded-lg transition-colors hover:bg-emerald-500/15">
+            <label className="flex items-center gap-2 mt-2 cursor-pointer select-none text-xs text-emerald-300 font-medium bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 rounded-xl transition-colors hover:bg-emerald-500/15">
               <input
                 type="checkbox"
                 checked={form.onlyNeedWebsite}
                 onChange={e => setForm(p => ({ ...p, onlyNeedWebsite: e.target.checked }))}
                 className="accent-emerald-500 rounded cursor-pointer w-3.5 h-3.5"
               />
-              <span className="flex items-center gap-1">
-                <IconFlame className="w-3 h-3 text-emerald-400" />
-                Hot Leads Only (Need Website)
-              </span>
+              <IconFlame className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Hot Leads Only (Need Website)</span>
             </label>
           </div>
 
-          {/* Submit */}
-          <div className="flex flex-col justify-end gap-2">
-            <Button type="submit" disabled={loading} className="w-full h-[42px] shadow-md shadow-emerald-950/40 gap-2">
+          <div className="flex gap-2.5 items-stretch">
+            <Button type="submit" disabled={loading} className="flex-1 h-[42px] shadow-md shadow-emerald-950/40">
               {loading ? (
-                <><Spinner size={4} /> Finding Hot Leads…</>
+                <><Spinner size={4} /> Finding Leads…</>
               ) : (
                 <><IconSparkles className="w-4 h-4" /> Find Leads</>
               )}
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setShowSave(s => !s)} className="gap-1.5">
-              <IconSave className="w-3.5 h-3.5 text-slate-400" /> Save Search
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowSave(s => !s)}
+              className="h-[42px] px-3.5"
+              title="Save this search preset"
+              aria-label="Save search"
+            >
+              <IconSave className="w-4 h-4 text-emerald-300" />
             </Button>
           </div>
         </div>
 
         {showSave && (
-          <div className="flex gap-2 mt-4 pt-4 border-t border-white/[0.06] items-center animate-fade-in">
+          <div className="flex flex-wrap gap-2 mt-3 pt-4 border-t border-emerald-500/15 items-center animate-fade-in">
             <Input
-              placeholder="Name this search (e.g. Haryana Salons)…"
+              placeholder="Name this search (e.g. Austin Dentists, Dubai Salons)…"
               value={saveName}
               onChange={e => setSaveName(e.target.value)}
               className="max-w-xs"
             />
-            <Button type="button" size="sm" onClick={handleSave}>Save</Button>
+            <Button type="button" size="sm" onClick={handleSave}>Save Preset</Button>
           </div>
         )}
       </form>
-    </div>
+    </section>
   );
 }
