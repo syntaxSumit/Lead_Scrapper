@@ -7,22 +7,34 @@ import {
   IconMapPin,
   IconSparkles,
   IconWhatsApp,
+  IconMail,
   IconSend,
   IconTrash,
   IconDownload,
   IconTarget,
+  IconExternalLink,
 } from '../ui/Icons.jsx';
-import { scoreBg, statusBg, pipelineBg, waLink } from '../../utils/format.js';
+import { scoreBg, statusBg, waLink } from '../../utils/format.js';
 import { exportCSV } from '../../utils/csv.js';
 import { analyzeLead } from '../../api/analyze.js';
 import toast from 'react-hot-toast';
 
-const PIPELINE_OPTIONS = ['NEW','CONTACTED','REPLIED','MEETING','WON','LOST'];
+const PIPELINE_OPTIONS = ['NEW', 'CONTACTED', 'REPLIED', 'MEETING', 'WON', 'LOST'];
+
+const STAGE_STYLE = {
+  NEW:       'bg-[#0b1c15] text-slate-200 border-emerald-500/20',
+  CONTACTED: 'bg-teal-950/60 text-teal-200 border-teal-500/40',
+  REPLIED:   'bg-cyan-950/60 text-cyan-200 border-cyan-500/40',
+  MEETING:   'bg-amber-950/60 text-amber-200 border-amber-500/40',
+  WON:       'bg-emerald-950/70 text-emerald-200 border-emerald-500/50',
+  LOST:      'bg-rose-950/60 text-rose-200 border-rose-500/40',
+};
 
 export default function LeadTable({
   leads,
   loading,
   onLeadUpdate,
+  onStageChange,
   onOpenOutreach,
   onDeleteAll,
   onDeleteSelected,
@@ -92,7 +104,7 @@ export default function LeadTable({
     try {
       const { data } = await analyzeLead(id);
       onLeadUpdate?.(data);
-      toast.success('Audit & Pitch Playbook ready!');
+      toast.success('Audit & English Pitch ready!');
       navigate(`/leads/${id}`);
     } catch {
       toast.error('Analysis failed');
@@ -103,7 +115,7 @@ export default function LeadTable({
 
   const Th = ({ k, children }) => (
     <th
-      className="px-3 py-2 text-left text-xs font-medium text-slate-400 cursor-pointer hover:text-slate-200 select-none whitespace-nowrap"
+      className="px-3.5 py-3 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider cursor-pointer hover:text-emerald-300 select-none whitespace-nowrap"
       onClick={() => sort(k)}
     >
       {children} {sortKey === k ? (sortDir === 'asc' ? '↑' : '↓') : ''}
@@ -116,61 +128,63 @@ export default function LeadTable({
 
   return (
     <div>
-      {/* Action / Bulk toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-3 px-1">
-        <div className="flex items-center gap-3">
-          {selected.size > 0 ? (
-            <>
-              <span className="text-xs text-slate-300 font-medium px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08]">{selected.size} selected</span>
+      {/* Bulk Action Bar */}
+      {(selected.size > 0 || leads.length > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3 px-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {selected.size > 0 ? (
+              <>
+                <span className="text-xs text-emerald-200 font-medium px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30">
+                  {selected.size} selected
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => exportCSV(leads.filter(l => selected.has(l._id)))}
+                >
+                  <IconDownload className="w-3.5 h-3.5" /> Export CSV
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={handleDeleteSelected}
+                  disabled={isDeleting}
+                >
+                  <IconTrash className="w-3.5 h-3.5" /> Delete ({selected.size})
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+                  Clear
+                </Button>
+              </>
+            ) : (
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => exportCSV(leads.filter(l => selected.has(l._id)))}
-                className="gap-1.5"
+                onClick={() => exportCSV(leads)}
+                className="!py-1.5 text-xs"
               >
-                <IconDownload className="w-3.5 h-3.5" /> Export CSV
+                <IconDownload className="w-3.5 h-3.5" /> Export All ({leads.length})
               </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={handleDeleteSelected}
-                disabled={isDeleting}
-                className="gap-1.5"
-              >
-                <IconTrash className="w-3.5 h-3.5" /> Delete Selected ({selected.size})
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setSelected(new Set())}
-              >
-                Clear
-              </Button>
-            </>
-          ) : (
-            <span className="text-xs text-slate-400 font-mono">
-              {leads.length} lead{leads.length !== 1 ? 's' : ''} available
-            </span>
+            )}
+          </div>
+
+          {leads.length > 0 && onDeleteAll && (
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={handleDeleteAll}
+              disabled={isDeleting}
+              className="!py-1.5 text-xs"
+            >
+              <IconTrash className="w-3.5 h-3.5" /> Clear List
+            </Button>
           )}
         </div>
+      )}
 
-        {leads.length > 0 && onDeleteAll && (
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={handleDeleteAll}
-            disabled={isDeleting}
-            title="Delete all leads"
-            className="gap-1.5"
-          >
-            <IconTrash className="w-3.5 h-3.5" /> Delete All Leads
-          </Button>
-        )}
-      </div>
-
-      <div className="overflow-x-auto card-aesthetic rounded-2xl border border-white/[0.08] shadow-xl">
+      <div className="overflow-x-auto card-aesthetic rounded-2xl border border-emerald-500/15 shadow-xl">
         <table className="w-full text-sm">
-          <thead className="bg-white/[0.04] border-b border-white/[0.08] sticky top-0 z-10 backdrop-blur-md">
+          <thead className="bg-[#0b1f17]/90 border-b border-emerald-500/15 sticky top-0 z-10 backdrop-blur-md">
             <tr>
               <th className="px-3.5 py-3 w-8">
                 <input
@@ -181,25 +195,26 @@ export default function LeadTable({
                   aria-label="Select all"
                 />
               </th>
-              <Th k="name">Business</Th>
-              <Th k="category">Category</Th>
+              <Th k="name">Business &amp; Contact</Th>
               <Th k="websiteStatus">Website</Th>
               <Th k="leadScore">Score</Th>
               <Th k="rating">Rating</Th>
-              <Th k="pipelineStatus">Pipeline</Th>
-              <th className="px-3.5 py-3 text-xs font-semibold text-slate-300 uppercase tracking-wider">Actions</th>
+              <Th k="pipelineStatus">Stage</Th>
+              <th className="px-3.5 py-3 text-xs font-semibold text-slate-300 uppercase tracking-wider">Reach Out</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-white/[0.04]">
+          <tbody className="divide-y divide-emerald-500/[0.07]">
             {sorted.length === 0 && (
               <tr>
-                <td colSpan={8} className="text-center py-20 text-slate-400 text-sm">
+                <td colSpan={7} className="text-center py-16 text-slate-400 text-sm">
                   <div className="flex flex-col items-center justify-center gap-2.5">
                     <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
                       <IconTarget className="w-6 h-6" />
                     </div>
-                    <span className="font-medium text-slate-200">No leads discovered yet</span>
-                    <span className="text-xs text-slate-500 max-w-sm">Use the search form above to find high-value local businesses in your target area.</span>
+                    <span className="font-medium text-slate-200">No matching leads</span>
+                    <span className="text-xs text-slate-500 max-w-sm">
+                      Search a country, state, or city above — or reset your active filters.
+                    </span>
                   </div>
                 </td>
               </tr>
@@ -210,7 +225,7 @@ export default function LeadTable({
                 className="hover:bg-emerald-500/[0.05] cursor-pointer transition-colors group"
                 onClick={() => navigate(`/leads/${lead._id}`)}
               >
-                <td className="px-3.5 py-3" onClick={e => e.stopPropagation()}>
+                <td className="px-3.5 py-3.5" onClick={e => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     checked={selected.has(lead._id)}
@@ -219,15 +234,19 @@ export default function LeadTable({
                     aria-label={`Select ${lead.name}`}
                   />
                 </td>
-                <td className="px-3.5 py-3">
-                  <div className="font-semibold text-slate-100 truncate max-w-[200px] group-hover:text-emerald-300 transition-colors">
+
+                <td className="px-3.5 py-3.5 min-w-[210px]">
+                  <div className="font-semibold text-slate-100 truncate max-w-[240px] group-hover:text-emerald-300 transition-colors">
                     {lead.name}
                   </div>
-                  <div className="flex flex-col gap-0.5 mt-0.5">
+                  <div className="text-[11px] text-slate-400 truncate max-w-[240px] capitalize">
+                    {[lead.category, lead.country].filter(Boolean).join(' • ') || 'Local Business'}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1">
                     {lead.phone && (
                       <a
                         href={`tel:${lead.phone}`}
-                        className="text-xs text-slate-400 hover:text-emerald-400 transition-colors font-mono"
+                        className="text-xs text-slate-300 hover:text-emerald-300 transition-colors font-mono"
                         onClick={e => e.stopPropagation()}
                       >
                         {lead.phone}
@@ -236,42 +255,105 @@ export default function LeadTable({
                     {lead.email && (
                       <a
                         href={`mailto:${lead.email}`}
-                        className="text-[11px] text-emerald-300/80 hover:text-emerald-300 transition-colors truncate max-w-[190px]"
+                        className="text-[11px] text-emerald-300/90 hover:text-emerald-200 transition-colors inline-flex items-center gap-1 truncate max-w-[190px]"
                         onClick={e => e.stopPropagation()}
                         title={lead.email}
                       >
-                        {lead.email}
+                        <IconMail className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{lead.email}</span>
                       </a>
                     )}
                   </div>
                 </td>
-                <td className="px-3.5 py-3 text-slate-400 text-xs capitalize">{lead.category || '—'}</td>
-                <td className="px-3.5 py-3">
-                  <Badge className={statusBg(lead.websiteStatus)}>
-                    {lead.websiteStatus?.replace('_', ' ')}
-                  </Badge>
+
+                <td className="px-3.5 py-3.5 whitespace-nowrap">
+                  <div className="flex flex-col items-start gap-1">
+                    <Badge className={statusBg(lead.websiteStatus)}>
+                      {lead.websiteStatus?.replace('_', ' ')}
+                    </Badge>
+                    {lead.websiteUrl && (
+                      <a
+                        href={lead.websiteUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={e => e.stopPropagation()}
+                        className="text-[11px] text-slate-400 hover:text-emerald-300 inline-flex items-center gap-1 max-w-[140px] truncate"
+                        title={lead.websiteUrl}
+                      >
+                        <span className="truncate">{lead.websiteUrl.replace(/^https?:\/\/(www\.)?/, '')}</span>
+                        <IconExternalLink className="w-2.5 h-2.5 shrink-0" />
+                      </a>
+                    )}
+                  </div>
                 </td>
-                <td className="px-3.5 py-3">
+
+                <td className="px-3.5 py-3.5 whitespace-nowrap">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-sm tracking-tight">{lead.leadScore}</span>
+                    <span className="font-mono font-bold text-sm tracking-tight text-slate-100">{lead.leadScore}</span>
                     <Badge className={scoreBg(lead.scoreLabel)}>{lead.scoreLabel}</Badge>
                   </div>
                 </td>
-                <td className="px-3.5 py-3 text-slate-300 text-xs font-medium">
+
+                <td className="px-3.5 py-3.5 text-slate-300 text-xs font-medium whitespace-nowrap">
                   {lead.rating ? (
                     <span className="inline-flex items-center gap-1">
                       <span className="text-amber-400">★</span> {lead.rating}
-                      <span className="text-slate-500 font-mono">({lead.reviewCount})</span>
+                      <span className="text-slate-500 font-mono">({lead.reviewCount || 0})</span>
                     </span>
                   ) : '—'}
                 </td>
-                <td className="px-3.5 py-3">
-                  <Badge className={pipelineBg(lead.pipelineStatus)}>
-                    {lead.pipelineStatus}
-                  </Badge>
+
+                <td className="px-3.5 py-3.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                  <select
+                    value={lead.pipelineStatus || 'NEW'}
+                    onChange={e => onStageChange?.(lead._id, e.target.value)}
+                    aria-label={`Stage for ${lead.name}`}
+                    className={`text-[11px] font-semibold uppercase tracking-wide px-2 py-1.5 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/40 ${
+                      STAGE_STYLE[lead.pipelineStatus] || STAGE_STYLE.NEW
+                    }`}
+                  >
+                    {PIPELINE_OPTIONS.map(st => (
+                      <option key={st} value={st} className="bg-[#0b1f17] text-slate-100">
+                        {st}
+                      </option>
+                    ))}
+                  </select>
                 </td>
-                <td className="px-3.5 py-3" onClick={e => e.stopPropagation()}>
+
+                <td className="px-3.5 py-3.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
                   <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => onOpenOutreach?.(lead)}
+                      className="!px-2.5 !py-1.5 text-xs"
+                      title="Reach out via WhatsApp or Email"
+                    >
+                      <IconSend className="w-3.5 h-3.5" /> Reach Out
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={e => handleAnalyze(e, lead._id)}
+                      disabled={analyzing === lead._id}
+                      aria-label="Run AI audit"
+                      title="AI Audit & Pitch Playbook"
+                      className="!px-2.5 !py-1.5"
+                    >
+                      {analyzing === lead._id ? <Spinner size={3} /> : <><IconSparkles className="w-3.5 h-3.5 text-emerald-400" /> Audit</>}
+                    </Button>
+                    {lead.phone && (
+                      <a
+                        href={waLink(lead.phone, lead.outreach?.whatsapp || '')}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="p-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition-all inline-flex items-center justify-center"
+                        title="Quick WhatsApp Chat"
+                        aria-label={`WhatsApp ${lead.name}`}
+                      >
+                        <IconWhatsApp className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                     <a
                       href={
                         lead.mapsUrl ||
@@ -283,45 +365,12 @@ export default function LeadTable({
                       }
                       target="_blank"
                       rel="noreferrer"
-                      className="text-xs px-2.5 py-1.5 rounded-lg border border-white/[0.08] hover:border-emerald-400/50 hover:bg-emerald-500/10 text-slate-300 hover:text-white transition-all inline-flex items-center gap-1.5 font-medium"
-                      title="View business on Google Maps"
-                      onClick={e => e.stopPropagation()}
+                      className="p-2 rounded-xl border border-emerald-500/15 hover:border-emerald-400/40 hover:bg-emerald-500/10 text-slate-300 hover:text-emerald-300 transition-all inline-flex items-center justify-center"
+                      title="View on Google Maps"
+                      aria-label={`Google Maps for ${lead.name}`}
                     >
-                      <IconMapPin className="w-3.5 h-3.5 text-emerald-400" /> Maps
+                      <IconMapPin className="w-3.5 h-3.5" />
                     </a>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={e => handleAnalyze(e, lead._id)}
-                      disabled={analyzing === lead._id}
-                      aria-label="Analyze website"
-                      title="Run AI Website Analysis"
-                      className="!px-2.5 !py-1.5 hover:border-emerald-500/40 hover:text-emerald-300 gap-1.5"
-                    >
-                      {analyzing === lead._id ? <Spinner size={3} /> : <><IconSparkles className="w-3.5 h-3.5 text-emerald-400" /> Audit</>}
-                    </Button>
-                    {lead.phone && (
-                      <a
-                        href={waLink(lead.phone, lead.outreach?.whatsapp || '')}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs p-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition-all inline-flex items-center justify-center"
-                        title="Open WhatsApp Outreach"
-                        onClick={e => e.stopPropagation()}
-                      >
-                        <IconWhatsApp className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={e => { e.stopPropagation(); onOpenOutreach?.(lead); }}
-                      aria-label="Outreach"
-                      title="View Outreach Pitch"
-                      className="!p-2 text-slate-400 hover:text-slate-200"
-                    >
-                      <IconSend className="w-3.5 h-3.5" />
-                    </Button>
                   </div>
                 </td>
               </tr>

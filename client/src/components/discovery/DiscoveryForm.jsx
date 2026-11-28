@@ -70,7 +70,7 @@ const LEAD_COUNT_OPTIONS = [
   { value: '60', label: '60 leads (Max)' },
 ];
 
-export default function DiscoveryForm({ loading, onSearch }) {
+export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
   const [form, setForm] = useState({
     country: 'India',
     customCountry: '',
@@ -182,9 +182,16 @@ export default function DiscoveryForm({ loading, onSearch }) {
             </p>
           </div>
         </div>
-        <span className="text-[11px] text-emerald-300/80 font-mono px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 hidden sm:inline">
-          Worldwide Places API
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-emerald-300/80 font-mono px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 hidden sm:inline">
+            Worldwide Places API
+          </span>
+          {onCollapse && (
+            <Button type="button" size="sm" variant="ghost" onClick={onCollapse} className="text-xs text-slate-400 hover:text-slate-200">
+              Hide Search
+            </Button>
+          )}
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">

@@ -1,56 +1,93 @@
-import { useState } from 'react';
 import Input from '../ui/Input.jsx';
 import Select from '../ui/Select.jsx';
 import Button from '../ui/Button.jsx';
+import { IconSearch } from '../ui/Icons.jsx';
 
 const WEBSITE_STATUSES = [
-  { value: '', label: 'All Statuses' },
+  { value: '', label: 'All Websites' },
   { value: 'NO_WEBSITE',  label: 'No Website'  },
-  { value: 'SOCIAL_ONLY', label: 'Social Only'  },
-  { value: 'HAS_WEBSITE', label: 'Has Website'  },
-  { value: 'BROKEN',      label: 'Broken'       },
+  { value: 'SOCIAL_ONLY', label: 'Social Only' },
+  { value: 'BROKEN',      label: 'Broken Link' },
+  { value: 'HAS_WEBSITE', label: 'Has Website' },
 ];
 
 const SCORE_LABELS = [
   { value: '', label: 'All Scores' },
-  { value: 'HOT',  label: '🔥 Hot'  },
-  { value: 'WARM', label: '🌡 Warm' },
-  { value: 'COLD', label: '❄️ Cold' },
+  { value: 'HOT',  label: 'Hot (70+)'  },
+  { value: 'WARM', label: 'Warm (40+)' },
+  { value: 'COLD', label: 'Cold' },
 ];
 
 const PIPELINE = [
   { value: '', label: 'All Stages' },
-  ...['NEW','CONTACTED','REPLIED','MEETING','WON','LOST'].map(v => ({ value: v, label: v })),
+  ...['NEW', 'CONTACTED', 'REPLIED', 'MEETING', 'WON', 'LOST'].map(v => ({ value: v, label: v })),
 ];
 
-export default function LeadFilters({ onFilter }) {
-  const [f, setF] = useState({
-    search: '', category: '', websiteStatus: '', scoreLabel: '', pipelineStatus: '', minRating: '',
-  });
+const QUICK_CHIPS = [
+  { label: 'All',        match: f => !f.scoreLabel && !f.websiteStatus && !f.pipelineStatus && !f.hasEmail, apply: { scoreLabel: '', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'Hot Leads',  match: f => f.scoreLabel === 'HOT',         apply: { scoreLabel: 'HOT', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'No Website', match: f => f.websiteStatus === 'NO_WEBSITE', apply: { websiteStatus: 'NO_WEBSITE', scoreLabel: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'Has Email',  match: f => f.hasEmail,                      apply: { hasEmail: true, websiteStatus: '', scoreLabel: '', pipelineStatus: '' } },
+  { label: 'New Only',   match: f => f.pipelineStatus === 'NEW',      apply: { pipelineStatus: 'NEW', websiteStatus: '', scoreLabel: '', hasEmail: false } },
+];
 
-  const set = k => e => setF(prev => ({ ...prev, [k]: e.target.value }));
-
-  function apply() { onFilter(Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ''))); }
-  function reset()  { const blank = { search:'', category:'', websiteStatus:'', scoreLabel:'', pipelineStatus:'', minRating:'' }; setF(blank); onFilter({}); }
+export default function LeadFilters({ filters, onChange, onReset, totalCount, filteredCount }) {
+  const set = k => e => onChange({ ...filters, [k]: e.target.value });
+  const hasActive = Boolean(
+    filters.search || filters.websiteStatus || filters.scoreLabel || filters.pipelineStatus || filters.hasEmail
+  );
 
   return (
-    <div className="card-aesthetic rounded-2xl p-5 border border-white/[0.08]">
-      <div className="flex items-center justify-between mb-3.5">
-        <span className="text-xs font-semibold text-slate-300 tracking-wide flex items-center gap-1.5">
-          <span>⚡</span> Filter & Narrow Leads
-        </span>
+    <div className="card-aesthetic rounded-2xl p-4 border border-emerald-500/15 space-y-3">
+      {/* Top row: Quick filter pills + counts */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {QUICK_CHIPS.map(chip => {
+            const active = chip.match(filters);
+            return (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => onChange({ ...filters, ...chip.apply })}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all border ${
+                  active
+                    ? 'bg-[#1a4335] text-emerald-200 border-emerald-500/50 shadow-sm'
+                    : 'bg-[#0b1c15] text-slate-400 border-emerald-500/15 hover:text-slate-200 hover:border-emerald-500/30'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2.5 text-xs text-slate-400 font-mono">
+          <span>
+            Showing <strong className="text-slate-200">{filteredCount}</strong> of {totalCount}
+          </span>
+          {hasActive && (
+            <Button size="sm" variant="ghost" onClick={onReset} className="!py-1 !px-2 text-xs text-amber-300 hover:text-amber-200">
+              Reset
+            </Button>
+          )}
+        </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <Input placeholder="Search name…" value={f.search} onChange={set('search')} />
-        <Input placeholder="Category…"    value={f.category} onChange={set('category')} />
-        <Select options={WEBSITE_STATUSES} value={f.websiteStatus} onChange={set('websiteStatus')} />
-        <Select options={SCORE_LABELS}     value={f.scoreLabel}    onChange={set('scoreLabel')}    />
-        <Select options={PIPELINE}         value={f.pipelineStatus} onChange={set('pipelineStatus')} />
-        <Input  placeholder="Min rating (e.g. 4)"  value={f.minRating} onChange={set('minRating')} type="number" min="1" max="5" step="0.1" />
-      </div>
-      <div className="flex gap-2.5 mt-3.5 pt-3 border-t border-white/[0.05]">
-        <Button size="sm" onClick={apply}>Apply Filters</Button>
-        <Button size="sm" variant="ghost" onClick={reset}>Reset All</Button>
+
+      {/* Bottom row: Instant live inputs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="relative">
+          <IconSearch className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
+            placeholder="Search business, city, phone, email…"
+            value={filters.search}
+            onChange={set('search')}
+            className="pl-8 !py-2 text-xs"
+            aria-label="Search leads"
+          />
+        </div>
+        <Select options={WEBSITE_STATUSES} value={filters.websiteStatus} onChange={set('websiteStatus')} className="!py-2 text-xs" aria-label="Filter by website status" />
+        <Select options={SCORE_LABELS}     value={filters.scoreLabel}    onChange={set('scoreLabel')}    className="!py-2 text-xs" aria-label="Filter by score" />
+        <Select options={PIPELINE}         value={filters.pipelineStatus} onChange={set('pipelineStatus')} className="!py-2 text-xs" aria-label="Filter by pipeline stage" />
       </div>
     </div>
   );

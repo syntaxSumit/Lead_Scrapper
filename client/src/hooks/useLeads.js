@@ -37,11 +37,17 @@ export function useLeads() {
     } catch { /* non-critical */ }
   }, []);
 
+  const syncLead = useCallback((updated) => {
+    if (!updated?._id) return;
+    setLeads(prev => prev.map(l => l._id === updated._id ? updated : l));
+  }, []);
+
   const patchLead = useCallback(async (id, data) => {
     try {
       const res = await updateLead(id, data);
       setLeads(prev => prev.map(l => l._id === id ? res.data : l));
       toast.success('Lead updated');
+      return res.data;
     } catch {
       toast.error('Update failed');
     }
@@ -98,6 +104,7 @@ export function useLeads() {
     loading,
     fetchLeads,
     fetchStats,
+    syncLead,
     patchLead,
     removeLead,
     removeAllLeads,
