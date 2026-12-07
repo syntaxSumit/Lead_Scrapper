@@ -7,8 +7,9 @@ function computeLeadScore(lead) {
   score += weights[lead.websiteStatus] ?? 0;
 
   // If site exists, bad site = more opportunity (inverted site quality → lead bonus)
-  if (lead.websiteStatus === 'HAS_WEBSITE' && lead.analysis?.overallScore != null) {
-    score += Math.round((1 - lead.analysis.overallScore / 100) * 20);
+  const siteScore = Number(lead.analysis?.overallScore);
+  if (lead.websiteStatus === 'HAS_WEBSITE' && lead.analysis?.overallScore != null && Number.isFinite(siteScore)) {
+    score += Math.round((1 - Math.min(100, Math.max(0, siteScore)) / 100) * 20);
   }
 
   // Established business bonus

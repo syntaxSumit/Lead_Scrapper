@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import Button from '../ui/Button.jsx';
 import { getSavedSearches, deleteSavedSearch } from '../../api/places.js';
 
-export default function SavedSearches({ onRun }) {
+export default function SavedSearches({ onRun, refreshKey = 0, disabled = false }) {
   const [searches, setSearches] = useState([]);
 
   useEffect(() => {
-    getSavedSearches().then(r => setSearches(r.data)).catch(() => {});
-  }, []);
+    let cancelled = false;
+    getSavedSearches()
+      .then(r => { if (!cancelled) setSearches(r.data || []); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [refreshKey]);
 
   async function remove(id) {
     try {
@@ -29,13 +32,21 @@ export default function SavedSearches({ onRun }) {
         {searches.map(s => (
           <div key={s._id} className="flex items-center gap-1 bg-surface2 border border-border rounded-lg px-2 py-1">
             <button
-              className="text-xs text-slate-300 hover:text-emerald-400 transition-colors"
-              onClick={() => onRun(s)}
+              type="button"
+              disabled={disabled}
+              className="text-xs text-slate-300 hover:text-emerald-400 transition-colors disabled:opacity-50"
+              onClick={() => onRun({
+                ...s,
+                lat: s.filters?.lat ?? s.lat,
+                lng: s.filters?.lng ?? s.lng,
+              })}
             >
               {s.name}
             </button>
             <button
-              className="text-slate-500 hover:text-red-400 transition-colors ml-1"
+              type="button"
+              disabled={disabled}
+              className="text-slate-500 hover:text-red-400 transition-colors ml-1 disabled:opacity-50"
               onClick={() => remove(s._id)}
               aria-label={`Delete ${s.name}`}
             >

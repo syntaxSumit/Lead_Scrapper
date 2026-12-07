@@ -1,47 +1,74 @@
+const mongoose = require('mongoose');
 const Lead = require('../models/Lead');
+
+const ALLOWED_SORTS = new Set([
+  '-leadScore', 'leadScore',
+  '-reviewCount', 'reviewCount',
+  '-rating', 'rating',
+  '-createdAt', 'createdAt',
+  'name', '-name',
+  'websiteStatus', '-websiteStatus',
+  'pipelineStatus', '-pipelineStatus',
+]);
 
 // Escape special regex characters to prevent regex injection
 function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 async function getLeads(req, res, next) {
   try {
     const {
       category, websiteStatus, scoreLabel, pipelineStatus,
-      minScore, maxScore, minRating, search,
+      minScore, maxScore, minRating, search, source,
       sort = '-leadScore', page = 1, limit = 50,
     } = req.query;
 
     const filter = { userId: req.user._id };
-    // HIGH-02: Escape regex inputs to prevent ReDoS / regex injection
-    if (category)       filter.category       = new RegExp(escapeRegex(category), 'i');
-    if (websiteStatus)  filter.websiteStatus  = websiteStatus;
-    if (scoreLabel)     filter.scoreLabel     = scoreLabel;
-    if (pipelineStatus) filter.pipelineStatus = pipelineStatus;
-    if (search)         filter.name           = new RegExp(escapeRegex(search), 'i');
-    if (minRating)      filter.rating         = { $gte: parseFloat(minRating) };
-    if (minScore || maxScore) {
-      filter.leadScore = {};
-      if (minScore) filter.leadScore.$gte = parseInt(minScore, 10);
-      if (maxScore) filter.leadScore.$lte = parseInt(maxScore, 10);
+
+    if (typeof category === 'string' && category.trim()) {
+      filter.category = new RegExp(escapeRegex(category.trim()), 'i');
+    }
+    if (typeof websiteStatus === 'string' && websiteStatus) filter.websiteStatus = websiteStatus;
+    if (typeof scoreLabel === 'string' && scoreLabel) filter.scoreLabel = scoreLabel;
+    if (typeof pipelineStatus === 'string' && pipelineStatus) filter.pipelineStatus = pipelineStatus;
+    if (typeof source === 'string' && source) filter.source = source;
+    if (typeof search === 'string' && search.trim()) {
+      filter.name = new RegExp(escapeRegex(search.trim()), 'i');
     }
 
-    const skip   = (parseInt(page, 10) - 1) * parseInt(limit, 10);
-    const lim    = Math.min(parseInt(limit, 10), 200);
+    const parsedMinRating = minRating !== undefined ? parseFloat(minRating) : NaN;
+    if (Number.isFinite(parsedMinRating)) {
+      filter.rating = { $gte: parsedMinRating };
+    }
+
+    const parsedMinScore = minScore !== undefined ? parseInt(minScore, 10) : NaN;
+    const parsedMaxScore = maxScore !== undefined ? parseInt(maxScore, 10) : NaN;
+    if (Number.isFinite(parsedMinScore) || Number.isFinite(parsedMaxScore)) {
+      filter.leadScore = {};
+      if (Number.isFinite(parsedMinScore)) filter.leadScore.$gte = parsedMinScore;
+      if (Number.isFinite(parsedMaxScore)) filter.leadScore.$lte = parsedMaxScore;
+    }
+
+    const safePage = Math.max(1, parseInt(page, 10) || 1);
+    const lim = Math.min(Math.max(1, parseInt(limit, 10) || 50), 200);
+    const skip = (safePage - 1) * lim;
+    const safeSort = typeof sort === 'string' && ALLOWED_SORTS.has(sort) ? sort : '-leadScore';
 
     const [leads, total] = await Promise.all([
-      Lead.find(filter).sort(sort).skip(skip).limit(lim).lean(),
+      Lead.find(filter).sort(safeSort).skip(skip).limit(lim).lean(),
       Lead.countDocuments(filter),
     ]);
 
-    res.json({ leads, total, page: parseInt(page, 10), pages: Math.ceil(total / lim) });
+    res.json({ leads, total, page: safePage, pages: Math.max(1, Math.ceil(total / lim)) });
   } catch (e) { next(e); }
 }
 
 async function getLead(req, res, next) {
   try {
-    // BOLA fix: scope to current user
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid lead ID' });
+    }
     const lead = await Lead.findOne({ _id: req.params.id, userId: req.user._id }).lean();
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
     res.json(lead);
@@ -50,18 +77,39 @@ async function getLead(req, res, next) {
 
 async function updateLead(req, res, next) {
   try {
-    const { pipelineStatus, notes, followUpDate, email } = req.body;
-    const update = {};
-    if (pipelineStatus !== undefined) update.pipelineStatus = pipelineStatus;
-    if (notes          !== undefined) update.notes          = notes;
-    if (followUpDate   !== undefined) update.followUpDate   = followUpDate;
-    if (email          !== undefined) update.email          = typeof email === 'string' ? email.trim() : email;
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid lead ID' });
+    }
 
-    // BOLA fix: scope to current user
+    const { pipelineStatus, notes, followUpDate, email } = req.body || {};
+    const update = {};
+
+    if (pipelineStatus !== undefined) {
+      if (typeof pipelineStatus !== 'string') return res.status(400).json({ error: 'Invalid pipelineStatus' });
+      update.pipelineStatus = pipelineStatus;
+    }
+    if (notes !== undefined) {
+      if (typeof notes !== 'string') return res.status(400).json({ error: 'Invalid notes' });
+      update.notes = notes.slice(0, 5000);
+    }
+    if (followUpDate !== undefined) {
+      if (followUpDate === null || followUpDate === '') {
+        update.followUpDate = null;
+      } else {
+        const dt = new Date(followUpDate);
+        if (Number.isNaN(dt.getTime())) return res.status(400).json({ error: 'Invalid followUpDate' });
+        update.followUpDate = dt;
+      }
+    }
+    if (email !== undefined) {
+      if (email !== null && typeof email !== 'string') return res.status(400).json({ error: 'Invalid email' });
+      update.email = typeof email === 'string' ? email.trim() : null;
+    }
+
     const lead = await Lead.findOneAndUpdate(
       { _id: req.params.id, userId: req.user._id },
       update,
-      { new: true }
+      { new: true, runValidators: true }
     );
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
     res.json(lead);
@@ -70,6 +118,9 @@ async function updateLead(req, res, next) {
 
 async function deleteLead(req, res, next) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid lead ID' });
+    }
     const deleted = await Lead.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
     if (!deleted) return res.status(404).json({ error: 'Lead not found' });
     res.json({ ok: true });
@@ -85,9 +136,12 @@ async function deleteAllLeads(req, res, next) {
 
 async function deleteSelectedLeads(req, res, next) {
   try {
-    const { ids } = req.body;
+    const { ids } = req.body || {};
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ error: 'ids array is required' });
+    }
+    if (ids.length > 200 || !ids.every(id => mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ error: 'ids must contain 1 to 200 valid lead IDs' });
     }
     const result = await Lead.deleteMany({ _id: { $in: ids }, userId: req.user._id });
     res.json({ ok: true, deletedCount: result.deletedCount });
@@ -97,7 +151,6 @@ async function deleteSelectedLeads(req, res, next) {
 async function getStats(req, res, next) {
   try {
     const userId = req.user._id;
-    // Single aggregation query instead of 8 separate countDocuments round-trips
     const [result] = await Lead.aggregate([
       { $match: { userId } },
       {

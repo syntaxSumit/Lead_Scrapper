@@ -32,11 +32,11 @@ const PIPELINE = [
 
 const QUICK_CHIPS = [
   { label: 'All',           match: f => !f.source && !f.scoreLabel && !f.websiteStatus && !f.pipelineStatus && !f.hasEmail, apply: { source: '', scoreLabel: '', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
-  { label: 'Hot Leads',     match: f => f.scoreLabel === 'HOT',         apply: { scoreLabel: 'HOT', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
-  { label: 'No Website',    match: f => f.websiteStatus === 'NO_WEBSITE', apply: { websiteStatus: 'NO_WEBSITE', scoreLabel: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'Hot Leads',     match: f => f.scoreLabel === 'HOT' && !f.source,         apply: { source: '', scoreLabel: 'HOT', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'No Website',    match: f => f.websiteStatus === 'NO_WEBSITE' && !f.source, apply: { source: '', websiteStatus: 'NO_WEBSITE', scoreLabel: '', pipelineStatus: '', hasEmail: false } },
   { label: 'Reddit Intent', match: f => f.source === 'reddit',          apply: { source: 'reddit', websiteStatus: '', scoreLabel: '', pipelineStatus: '', hasEmail: false } },
-  { label: 'Has Email',     match: f => f.hasEmail,                      apply: { hasEmail: true, websiteStatus: '', scoreLabel: '', pipelineStatus: '' } },
-  { label: 'New Only',      match: f => f.pipelineStatus === 'NEW',      apply: { pipelineStatus: 'NEW', websiteStatus: '', scoreLabel: '', hasEmail: false } },
+  { label: 'Has Email',     match: f => f.hasEmail && !f.source,         apply: { source: '', hasEmail: true, websiteStatus: '', scoreLabel: '', pipelineStatus: '' } },
+  { label: 'New Only',      match: f => f.pipelineStatus === 'NEW' && !f.source, apply: { source: '', pipelineStatus: 'NEW', websiteStatus: '', scoreLabel: '', hasEmail: false } },
 ];
 
 export default function LeadFilters({ filters, onChange, onReset, totalCount, filteredCount }) {

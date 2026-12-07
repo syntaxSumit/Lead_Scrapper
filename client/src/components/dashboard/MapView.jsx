@@ -1,17 +1,34 @@
-import { MapContainer, TileLayer, CircleMarker, Popup } from 'react-leaflet';
+import { useEffect } from 'react';
+import { MapContainer, TileLayer, CircleMarker, Popup, useMap } from 'react-leaflet';
 import { useNavigate } from 'react-router-dom';
 import Badge from '../ui/Badge.jsx';
 import { scoreBg } from '../../utils/format.js';
 
 const SCORE_COLOR = { HOT: '#22c55e', WARM: '#f59e0b', COLD: '#64748b' };
 
+function MapBoundsUpdater({ positioned }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (positioned.length === 0) return;
+    if (positioned.length === 1) {
+      map.setView([positioned[0].lat, positioned[0].lng], 14);
+      return;
+    }
+    const bounds = positioned.map(l => [l.lat, l.lng]);
+    map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+  }, [map, positioned]);
+
+  return null;
+}
+
 export default function MapView({ leads }) {
   const navigate = useNavigate();
-  const positioned = leads.filter(l => l.lat && l.lng);
+  const positioned = leads.filter(l => l.lat != null && l.lng != null);
 
   const center = positioned.length > 0
     ? [positioned[0].lat, positioned[0].lng]
-    : [20.5937, 78.9629]; // India default
+    : [20.5937, 78.9629];
 
   return (
     <div className="rounded-xl overflow-hidden border border-border h-[500px]">
@@ -20,6 +37,7 @@ export default function MapView({ leads }) {
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='© <a href="https://openstreetmap.org">OSM</a>'
         />
+        <MapBoundsUpdater positioned={positioned} />
         {positioned.map(lead => (
           <CircleMarker
             key={lead._id}
@@ -41,6 +59,7 @@ export default function MapView({ leads }) {
                 </Badge>
                 <br />
                 <button
+                  type="button"
                   className="mt-2 text-emerald-400 text-xs hover:underline"
                   onClick={() => navigate(`/leads/${lead._id}`)}
                 >

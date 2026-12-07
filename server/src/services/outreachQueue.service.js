@@ -2,88 +2,127 @@ const Lead = require('../models/Lead');
 const { sendMessage, getStatus } = require('./whatsapp.service');
 const { generateOutreach } = require('./outreach.service');
 
-// ── In-memory campaign state ──────────────────────────────────────────────────
-let campaign = {
-  running: false,
-  total: 0,
-  sent: 0,
-  failed: 0,
-  skipped: 0,
-  current: null,       // name of the business being processed
-  logs: [],            // last 50 log entries
-  stopRequested: false,
-};
+const VALID_TARGETS = ['NO_WEBSITE', 'BROKEN', 'SOCIAL_ONLY', 'HAS_WEBSITE'];
+const VALID_LANGS = ['hinglish', 'hindi', 'english'];
 
-function addLog(msg, type = 'info') {
-  campaign.logs.push({ msg, type, ts: new Date().toISOString() });
-  if (campaign.logs.length > 50) campaign.logs.shift();
-  console.log(`[campaign:${type}]`, msg);
-}
+// Per-user campaign state keyed by String(userId)
+const campaigns = new Map();
 
-function randomDelay(min, max) {
-  const ms = (Math.floor(Math.random() * (max - min + 1)) + min) * 1000;
-  return new Promise(r => setTimeout(r, ms));
-}
-
-/**
- * Start an auto-outreach campaign.
- * @param {Object} opts
- * @param {string} opts.language - 'hinglish' | 'hindi' | 'english'
- * @param {number} opts.delayMin - min seconds between messages (default 30)
- * @param {number} opts.delayMax - max seconds between messages (default 55)
- * @param {number} opts.maxCount - max messages this run (default 30)
- * @param {string[]} opts.targets - ['NO_WEBSITE', 'BROKEN'] etc
- * @param {string} opts.userId - authenticated user's _id
- */
-async function startCampaign({ language = 'english', delayMin = 30, delayMax = 55, maxCount = 30, targets = ['NO_WEBSITE', 'BROKEN'], userId }) {
-  if (campaign.running) throw new Error('Campaign already running');
-
-  const waStatus = getStatus();
-  if (!waStatus.connected) throw new Error('WhatsApp not connected — scan QR first');
-
-  // Fetch eligible leads: has phone, not yet contacted, matching website status
-  const leads = await Lead.find({
-    userId,
-    websiteStatus: { $in: targets },
-    phone: { $ne: null, $exists: true, $nin: ['', null] },
-    pipelineStatus: 'NEW', // only reach out to new leads
-  }).limit(maxCount).lean();
-
-  if (leads.length === 0) throw new Error('No eligible leads found (need phone number + NEW status + matching website status)');
-
-  // Reset state
-  campaign = {
-    running: true,
-    total: leads.length,
+function createIdleCampaign() {
+  return {
+    running: false,
+    total: 0,
     sent: 0,
     failed: 0,
     skipped: 0,
     current: null,
     logs: [],
     stopRequested: false,
+    _sleepTimer: null,
+    _sleepResolve: null,
   };
+}
 
-  addLog(`Campaign started: ${leads.length} leads, language=${language}, delay=${delayMin}-${delayMax}s`);
+function addLog(campaign, userId, msg, type = 'info') {
+  campaign.logs.push({ msg, type, ts: new Date().toISOString() });
+  if (campaign.logs.length > 50) campaign.logs.shift();
+  console.log(`[campaign:${userId}:${type}]`, msg);
+}
 
-  // Process in background (non-blocking)
-  processQueue(leads, { language, delayMin, delayMax }).catch(err => {
-    addLog(`Campaign crashed: ${err.message}`, 'error');
+function interruptibleDelay(campaign, seconds) {
+  return new Promise(resolve => {
+    campaign._sleepResolve = resolve;
+    campaign._sleepTimer = setTimeout(() => {
+      campaign._sleepTimer = null;
+      campaign._sleepResolve = null;
+      resolve();
+    }, seconds * 1000);
+  });
+}
+
+async function startCampaign({
+  language = 'english',
+  delayMin = 30,
+  delayMax = 55,
+  maxCount = 30,
+  targets = ['NO_WEBSITE', 'BROKEN'],
+  userId,
+}) {
+  if (!userId) throw new Error('userId is required');
+  const userKey = String(userId);
+
+  const existing = campaigns.get(userKey);
+  if (existing?.running) {
+    throw new Error('Campaign already running');
+  }
+
+  const waStatus = getStatus(userKey);
+  if (!waStatus.connected) {
+    throw new Error('WhatsApp not connected — scan QR first');
+  }
+
+  const safeLang = VALID_LANGS.includes(language) ? language : 'english';
+  const safeMin = Math.min(Math.max(15, parseInt(delayMin, 10) || 30), 300);
+  const safeMax = Math.min(Math.max(safeMin, parseInt(delayMax, 10) || 55), 600);
+  const safeCount = Math.min(Math.max(1, parseInt(maxCount, 10) || 30), 50);
+  const safeTargets = Array.isArray(targets)
+    ? targets.filter(t => VALID_TARGETS.includes(t))
+    : ['NO_WEBSITE', 'BROKEN'];
+
+  if (safeTargets.length === 0) {
+    throw new Error('Select at least one valid target website status');
+  }
+
+  // Acquire synchronous lock before awaiting DB query to prevent TOCTOU double-start
+  const campaign = {
+    ...createIdleCampaign(),
+    running: true,
+  };
+  campaigns.set(userKey, campaign);
+
+  let leads;
+  try {
+    leads = await Lead.find({
+      userId,
+      websiteStatus: { $in: safeTargets },
+      phone: { $ne: null, $exists: true, $nin: ['', null] },
+      pipelineStatus: 'NEW',
+    })
+      .limit(safeCount)
+      .lean();
+  } catch (err) {
     campaign.running = false;
+    throw err;
+  }
+
+  if (leads.length === 0) {
+    campaign.running = false;
+    throw new Error('No eligible leads found (need phone number + NEW status + matching website status)');
+  }
+
+  campaign.total = leads.length;
+  addLog(campaign, userKey, `Campaign started: ${leads.length} leads, language=${safeLang}, delay=${safeMin}-${safeMax}s`);
+
+  processQueue(campaign, userId, leads, { language: safeLang, delayMin: safeMin, delayMax: safeMax }).catch(err => {
+    addLog(campaign, userKey, `Campaign crashed: ${err.message}`, 'error');
+    campaign.running = false;
+    campaign.current = null;
   });
 
   return { total: leads.length };
 }
 
-async function processQueue(leads, { language, delayMin, delayMax }) {
+async function processQueue(campaign, userId, leads, { language, delayMin, delayMax }) {
+  const userKey = String(userId);
+
   for (let i = 0; i < leads.length; i++) {
     if (campaign.stopRequested) {
-      addLog('Campaign stopped by user', 'warn');
+      addLog(campaign, userKey, 'Campaign stopped by user', 'warn');
       break;
     }
 
-    // Check WhatsApp still connected
-    if (!getStatus().connected) {
-      addLog('WhatsApp disconnected — pausing campaign', 'error');
+    if (!getStatus(userKey).connected) {
+      addLog(campaign, userKey, 'WhatsApp disconnected — pausing campaign', 'error');
       break;
     }
 
@@ -91,56 +130,79 @@ async function processQueue(leads, { language, delayMin, delayMax }) {
     campaign.current = lead.name;
 
     try {
-      // 1) Generate a personalized AI pitch for this lead
-      addLog(`[${i + 1}/${leads.length}] Generating pitch for ${lead.name}...`);
+      addLog(campaign, userKey, `[${i + 1}/${leads.length}] Generating pitch for ${lead.name}...`);
       const outreach = await generateOutreach({ lead, language });
       const message = outreach.whatsapp;
 
       if (!message) {
-        addLog(`Skipped ${lead.name} — empty AI message`, 'warn');
+        addLog(campaign, userKey, `Skipped ${lead.name} — empty AI message`, 'warn');
         campaign.skipped++;
         continue;
       }
 
-      // 2) Send via WhatsApp
-      addLog(`Sending to ${lead.name} (${lead.phone})...`);
-      await sendMessage(lead.phone, message);
+      addLog(campaign, userKey, `Sending to ${lead.name} (${lead.phone})...`);
+      await sendMessage(userKey, lead.phone, message);
 
-      // 3) Update lead in DB: pipeline -> CONTACTED, store outreach
-      await Lead.findByIdAndUpdate(lead._id, {
-        pipelineStatus: 'CONTACTED',
-        outreach: { ...outreach, language, generatedAt: new Date() },
-        notes: `[Auto-outreach] WhatsApp sent at ${new Date().toLocaleString('en-IN')}`,
-      });
+      const stamp = `[Auto-outreach] WhatsApp sent at ${new Date().toLocaleString('en-IN')}`;
+      const nextNotes = lead.notes ? `${lead.notes}\n${stamp}` : stamp;
+
+      await Lead.findOneAndUpdate(
+        { _id: lead._id, userId },
+        {
+          pipelineStatus: 'CONTACTED',
+          outreach: { ...outreach, language, generatedAt: new Date() },
+          notes: nextNotes,
+        }
+      );
 
       campaign.sent++;
-      addLog(`✓ Sent to ${lead.name}`, 'success');
+      addLog(campaign, userKey, `Sent to ${lead.name}`, 'success');
 
-      // 4) Anti-ban jitter delay (skip delay after last message)
       if (i < leads.length - 1 && !campaign.stopRequested) {
         const waitSec = Math.floor(Math.random() * (delayMax - delayMin + 1)) + delayMin;
-        addLog(`Waiting ${waitSec}s before next...`);
-        await randomDelay(delayMin, delayMax);
+        addLog(campaign, userKey, `Waiting ${waitSec}s before next...`);
+        await interruptibleDelay(campaign, waitSec);
       }
-
     } catch (err) {
       campaign.failed++;
-      addLog(`✗ Failed for ${lead.name}: ${err.message}`, 'error');
+      addLog(campaign, userKey, `Failed for ${lead.name}: ${err.message}`, 'error');
     }
   }
 
   campaign.running = false;
   campaign.current = null;
-  addLog(`Campaign finished: ${campaign.sent} sent, ${campaign.failed} failed, ${campaign.skipped} skipped`);
+  addLog(campaign, userKey, `Campaign finished: ${campaign.sent} sent, ${campaign.failed} failed, ${campaign.skipped} skipped`);
 }
 
-function getCampaignStatus() {
-  return { ...campaign };
+function getCampaignStatus(userId) {
+  if (!userId) return createIdleCampaign();
+  const c = campaigns.get(String(userId));
+  if (!c) return createIdleCampaign();
+  return {
+    running: c.running,
+    total: c.total,
+    sent: c.sent,
+    failed: c.failed,
+    skipped: c.skipped,
+    current: c.current,
+    logs: [...c.logs],
+    stopRequested: c.stopRequested,
+  };
 }
 
-function stopCampaign() {
-  if (!campaign.running) return false;
-  campaign.stopRequested = true;
+function stopCampaign(userId) {
+  if (!userId) return false;
+  const c = campaigns.get(String(userId));
+  if (!c || !c.running) return false;
+  c.stopRequested = true;
+  if (c._sleepTimer) {
+    clearTimeout(c._sleepTimer);
+    c._sleepTimer = null;
+  }
+  if (c._sleepResolve) {
+    c._sleepResolve();
+    c._sleepResolve = null;
+  }
   return true;
 }
 

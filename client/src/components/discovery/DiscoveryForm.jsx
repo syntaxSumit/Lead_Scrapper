@@ -31,7 +31,7 @@ const PLATFORM_SOURCES = [
   { id: 'reddit',        label: 'Reddit Intent', hint: 'Active website buyers' },
 ];
 
-export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmComplete }) {
+export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmComplete, onSearchSaved }) {
   const [mode, setMode] = useState('single');
   const [form, setForm] = useState({
     state: '',
@@ -46,6 +46,7 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
     limit: '20',
   });
   const [geoLoading, setGeoLoading] = useState(false);
+  const [saving, setSaving]         = useState(false);
   const [saveName, setSaveName]     = useState('');
   const [showSave, setShowSave]     = useState(false);
 
@@ -97,9 +98,10 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
     e.preventDefault();
     const cat = form.category === 'other' ? form.customCategory.trim() : form.category;
     const onlyReddit = form.sources.length === 1 && form.sources[0] === 'reddit';
+    const hasCoords = form.lat != null && form.lng != null;
 
     if (!cat && !onlyReddit) return toast.error('Please select a business category');
-    if (!onlyReddit && !form.state.trim() && !form.location.trim() && !form.lat) {
+    if (!onlyReddit && !form.state.trim() && !form.location.trim() && !hasCoords) {
       return toast.error('Please enter a city/area, state/region, or use GPS');
     }
 
@@ -107,8 +109,8 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
       category: cat || undefined,
       state:    form.useLocation ? undefined : (form.state.trim() || undefined),
       location: form.useLocation ? undefined : (form.location.trim() || undefined),
-      lat:      form.lat || undefined,
-      lng:      form.lng || undefined,
+      lat:      form.lat ?? undefined,
+      lng:      form.lng ?? undefined,
       onlyNeedWebsite: form.onlyNeedWebsite,
       sources:  form.sources,
       limit:    parseInt(form.limit, 10) || 20,
@@ -116,22 +118,37 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
   }
 
   async function handleSave() {
+    if (saving) return;
     if (!saveName.trim()) return toast.error('Enter a name for this search');
     const cat = form.category === 'other' ? form.customCategory.trim() : form.category;
+    const onlyReddit = form.sources.length === 1 && form.sources[0] === 'reddit';
+    const hasCoords = form.lat != null && form.lng != null;
+    if (!cat && !onlyReddit) return toast.error('Please select a business category first');
+    if (!onlyReddit && !form.state.trim() && !form.location.trim() && !hasCoords) {
+      return toast.error('Please enter a city/area, state/region, or GPS first');
+    }
+
+    setSaving(true);
     try {
       await saveSearch({
         name: saveName.trim(),
-        category: cat,
-        state: form.state,
-        location: form.location,
+        category: cat || undefined,
+        state: form.useLocation ? undefined : (form.state.trim() || undefined),
+        location: form.useLocation ? undefined : (form.location.trim() || undefined),
+        lat: form.lat ?? undefined,
+        lng: form.lng ?? undefined,
         onlyNeedWebsite: form.onlyNeedWebsite,
         sources: form.sources,
         limit: parseInt(form.limit, 10) || 20,
       });
       toast.success('Search saved!');
-      setSaveName(''); setShowSave(false);
+      setSaveName('');
+      setShowSave(false);
+      onSearchSaved?.();
     } catch {
       toast.error('Could not save search');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -186,10 +203,10 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
         </div>
       </div>
 
-      {mode === 'swarm' ? (
+      <div className={mode === 'swarm' ? '' : 'hidden'}>
         <SwarmLauncher onSwarmComplete={onSwarmComplete} />
-      ) : (
-      <form onSubmit={handleSubmit} className="space-y-4">
+      </div>
+      <form onSubmit={handleSubmit} className={`space-y-4 ${mode === 'swarm' ? 'hidden' : ''}`}>
         {/* Platform Selector */}
         <div>
           <span className="text-xs font-medium text-slate-400 block mb-2">
@@ -330,11 +347,12 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
               onChange={e => setSaveName(e.target.value)}
               className="max-w-xs"
             />
-            <Button type="button" size="sm" onClick={handleSave}>Save Preset</Button>
+            <Button type="button" size="sm" onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving…' : 'Save Preset'}
+            </Button>
           </div>
         )}
       </form>
-      )}
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Badge from '../ui/Badge.jsx';
 import Button from '../ui/Button.jsx';
@@ -14,10 +14,24 @@ import {
   IconTarget,
   IconExternalLink,
 } from '../ui/Icons.jsx';
-import { scoreBg, statusBg, waLink, sourceMeta } from '../../utils/format.js';
+import { scoreBg, statusBg, waLink, sourceMeta, safeHttpUrl } from '../../utils/format.js';
 import { exportCSV } from '../../utils/csv.js';
 import { analyzeLead } from '../../api/analyze.js';
 import toast from 'react-hot-toast';
+
+function SortableTh({ k, sortKey, sortDir, onSort, children }) {
+  return (
+    <th
+      className="px-3.5 py-3 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider cursor-pointer hover:text-emerald-300 select-none whitespace-nowrap"
+      onClick={() => onSort(k)}
+    >
+      <button type="button" className="inline-flex items-center gap-1 uppercase tracking-wider font-semibold focus:outline-none focus-visible:underline">
+        <span>{children}</span>
+        <span>{sortKey === k ? (sortDir === 'asc' ? '↑' : '↓') : ''}</span>
+      </button>
+    </th>
+  );
+}
 
 const PIPELINE_OPTIONS = ['NEW', 'CONTACTED', 'REPLIED', 'MEETING', 'WON', 'LOST'];
 
@@ -40,11 +54,27 @@ export default function LeadTable({
   onDeleteSelected,
 }) {
   const navigate = useNavigate();
+  const mountedRef = useRef(true);
   const [selected, setSelected]       = useState(new Set());
-  const [analyzing, setAnalyzing]     = useState(null);
+  const [analyzingIds, setAnalyzingIds] = useState(new Set());
   const [isDeleting, setIsDeleting]   = useState(false);
   const [sortKey, setSortKey]         = useState('leadScore');
   const [sortDir, setSortDir]         = useState('desc');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // Prune stale selected IDs whenever leads list changes (filters/delete/search)
+  const visibleIds = useMemo(() => new Set(leads.map(l => l._id)), [leads]);
+  useEffect(() => {
+    setSelected(prev => {
+      if (prev.size === 0) return prev;
+      const next = new Set([...prev].filter(id => visibleIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [visibleIds]);
 
   const toggle = id => setSelected(s => {
     const n = new Set(s);
@@ -60,10 +90,20 @@ export default function LeadTable({
     else { setSortKey(key); setSortDir('desc'); }
   };
 
-  const sorted = [...leads].sort((a, b) => {
-    const av = a[sortKey] ?? 0, bv = b[sortKey] ?? 0;
-    return sortDir === 'asc' ? (av > bv ? 1 : -1) : (av < bv ? 1 : -1);
-  });
+  const sorted = useMemo(() => [...leads].sort((a, b) => {
+    const av = a[sortKey];
+    const bv = b[sortKey];
+    if (av == null && bv == null) return 0;
+    if (av == null) return 1;
+    if (bv == null) return -1;
+    let cmp;
+    if (typeof av === 'string' || typeof bv === 'string') {
+      cmp = String(av).localeCompare(String(bv), undefined, { sensitivity: 'base' });
+    } else {
+      cmp = av === bv ? 0 : av > bv ? 1 : -1;
+    }
+    return sortDir === 'asc' ? cmp : -cmp;
+  }), [leads, sortKey, sortDir]);
 
   async function handleDeleteAll() {
     if (!onDeleteAll || leads.length === 0) return;
@@ -100,27 +140,25 @@ export default function LeadTable({
 
   async function handleAnalyze(e, id) {
     e.stopPropagation();
-    setAnalyzing(id);
+    setAnalyzingIds(prev => new Set(prev).add(id));
     try {
       const { data } = await analyzeLead(id);
+      if (!mountedRef.current) return;
       onLeadUpdate?.(data);
       toast.success('Audit & English Pitch ready!');
       navigate(`/leads/${id}`);
     } catch {
-      toast.error('Analysis failed');
+      if (mountedRef.current) toast.error('Analysis failed');
     } finally {
-      setAnalyzing(null);
+      if (mountedRef.current) {
+        setAnalyzingIds(prev => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
     }
   }
-
-  const Th = ({ k, children }) => (
-    <th
-      className="px-3.5 py-3 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider cursor-pointer hover:text-emerald-300 select-none whitespace-nowrap"
-      onClick={() => sort(k)}
-    >
-      {children} {sortKey === k ? (sortDir === 'asc' ? '↑' : '↓') : ''}
-    </th>
-  );
 
   if (loading) return (
     <div className="flex justify-center py-16"><Spinner size={8} /></div>
@@ -195,11 +233,11 @@ export default function LeadTable({
                   aria-label="Select all"
                 />
               </th>
-              <Th k="name">Business &amp; Contact</Th>
-              <Th k="websiteStatus">Website</Th>
-              <Th k="leadScore">Score</Th>
-              <Th k="rating">Rating</Th>
-              <Th k="pipelineStatus">Stage</Th>
+              <SortableTh k="name" sortKey={sortKey} sortDir={sortDir} onSort={sort}>Business &amp; Contact</SortableTh>
+              <SortableTh k="websiteStatus" sortKey={sortKey} sortDir={sortDir} onSort={sort}>Website</SortableTh>
+              <SortableTh k="leadScore" sortKey={sortKey} sortDir={sortDir} onSort={sort}>Score</SortableTh>
+              <SortableTh k="rating" sortKey={sortKey} sortDir={sortDir} onSort={sort}>Rating</SortableTh>
+              <SortableTh k="pipelineStatus" sortKey={sortKey} sortDir={sortDir} onSort={sort}>Stage</SortableTh>
               <th className="px-3.5 py-3 text-xs font-semibold text-slate-300 uppercase tracking-wider">Reach Out</th>
             </tr>
           </thead>
@@ -219,7 +257,20 @@ export default function LeadTable({
                 </td>
               </tr>
             )}
-            {sorted.map(lead => (
+            {sorted.map(lead => {
+              const safeWebsiteUrl = safeHttpUrl(lead.websiteUrl);
+              const safeSourceUrl = safeHttpUrl(lead.sourceUrl) || safeHttpUrl(lead.mapsUrl);
+              const fallbackMapsUrl =
+                lead.lat != null && lead.lng != null
+                  ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lng}`
+                  : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                      lead.name + ' ' + (lead.address || '')
+                    )}`;
+              const externalHref = safeSourceUrl || fallbackMapsUrl;
+              const rawWa = lead.phone ? waLink(lead.phone, lead.outreach?.whatsapp || '') : '#';
+              const isRowAnalyzing = analyzingIds.has(lead._id);
+
+              return (
               <tr
                 key={lead._id}
                 className="hover:bg-emerald-500/[0.05] cursor-pointer transition-colors group"
@@ -283,16 +334,16 @@ export default function LeadTable({
                     <Badge className={statusBg(lead.websiteStatus)}>
                       {lead.websiteStatus?.replace('_', ' ')}
                     </Badge>
-                    {lead.websiteUrl && (
+                    {safeWebsiteUrl && (
                       <a
-                        href={lead.websiteUrl}
+                        href={safeWebsiteUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         onClick={e => e.stopPropagation()}
                         className="text-[11px] text-slate-400 hover:text-emerald-300 inline-flex items-center gap-1 max-w-[140px] truncate"
-                        title={lead.websiteUrl}
+                        title={safeWebsiteUrl}
                       >
-                        <span className="truncate">{lead.websiteUrl.replace(/^https?:\/\/(www\.)?/, '')}</span>
+                        <span className="truncate">{safeWebsiteUrl.replace(/^https?:\/\/(www\.)?/, '')}</span>
                         <IconExternalLink className="w-2.5 h-2.5 shrink-0" />
                       </a>
                     )}
@@ -347,18 +398,18 @@ export default function LeadTable({
                       size="sm"
                       variant="secondary"
                       onClick={e => handleAnalyze(e, lead._id)}
-                      disabled={analyzing === lead._id}
+                      disabled={isRowAnalyzing}
                       aria-label="Run AI audit"
                       title="AI Audit & Pitch Playbook"
                       className="!px-2.5 !py-1.5"
                     >
-                      {analyzing === lead._id ? <Spinner size={3} /> : <><IconSparkles className="w-3.5 h-3.5 text-emerald-400" /> Audit</>}
+                      {isRowAnalyzing ? <Spinner size={3} /> : <><IconSparkles className="w-3.5 h-3.5 text-emerald-400" /> Audit</>}
                     </Button>
-                    {lead.phone && (
+                    {rawWa !== '#' && (
                       <a
-                        href={waLink(lead.phone, lead.outreach?.whatsapp || '')}
+                        href={rawWa}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="p-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition-all inline-flex items-center justify-center"
                         title="Quick WhatsApp Chat"
                         aria-label={`WhatsApp ${lead.name}`}
@@ -367,17 +418,9 @@ export default function LeadTable({
                       </a>
                     )}
                     <a
-                      href={
-                        lead.sourceUrl ||
-                        lead.mapsUrl ||
-                        (lead.lat && lead.lng
-                          ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lng}`
-                          : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                              lead.name + ' ' + (lead.address || '')
-                            )}`)
-                      }
+                      href={externalHref}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="p-2 rounded-xl border border-emerald-500/15 hover:border-emerald-400/40 hover:bg-emerald-500/10 text-slate-300 hover:text-emerald-300 transition-all inline-flex items-center justify-center"
                       title={`View on ${sourceMeta(lead.source).label}`}
                       aria-label={`Open ${lead.name} on ${sourceMeta(lead.source).label}`}
@@ -389,7 +432,8 @@ export default function LeadTable({
                   </div>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

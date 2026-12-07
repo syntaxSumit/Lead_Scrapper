@@ -113,6 +113,7 @@ Give 3–4 talkingPoints and 4–5 objections.`;
   });
 
   const arr = (x) => (Array.isArray(x) ? x : []);
+  const objArr = (x) => arr(x).filter(item => item && typeof item === 'object');
   const str = (x) => (typeof x === 'string' ? x : x == null ? '' : String(x));
   return {
     agencyName: agency,
@@ -124,11 +125,11 @@ Give 3–4 talkingPoints and 4–5 objections.`;
     bestChannel: str(p.bestChannel),
     bestTime: str(p.bestTime),
     openingHook: str(p.openingHook),
-    talkingPoints: arr(p.talkingPoints).slice(0, 5).map(t => ({ issue: str(t.issue), impact: str(t.impact), solution: str(t.solution), proofLine: str(t.proofLine) })),
+    talkingPoints: objArr(p.talkingPoints).slice(0, 5).map(t => ({ issue: str(t.issue), impact: str(t.impact), solution: str(t.solution), proofLine: str(t.proofLine) })),
     valueProposition: str(p.valueProposition),
-    objections: arr(p.objections).slice(0, 6).map(o => ({ objection: str(o.objection), response: str(o.response) })),
+    objections: objArr(p.objections).slice(0, 6).map(o => ({ objection: str(o.objection), response: str(o.response) })),
     closingAsk: str(p.closingAsk),
-    followUps: arr(p.followUps).slice(0, 4).map(x => ({ day: Number(x.day) || 0, channel: str(x.channel), message: str(x.message) })),
+    followUps: objArr(p.followUps).slice(0, 4).map(x => ({ day: Number(x.day) || 0, channel: str(x.channel), message: str(x.message) })),
     avoid: arr(p.avoid).slice(0, 6).map(str),
     firstMessage: str(p.firstMessage),
     language,

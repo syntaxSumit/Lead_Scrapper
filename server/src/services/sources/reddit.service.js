@@ -1,6 +1,7 @@
 const https = require('https');
 const axios = require('axios');
 const { externalApiQueue } = require('../../middleware/rateLimit');
+const { sanitizeHttpUrl } = require('../../utils/safeHttp');
 
 const REDDIT_SEARCH_URL = 'https://www.reddit.com/search.json';
 const OLD_REDDIT_SEARCH_URL = 'https://old.reddit.com/search.json';
@@ -123,8 +124,9 @@ async function fetchRedditCandidates({ category, query, fullLocation, country, l
 
       const emailMatch = fullText.match(EMAIL_RE);
       const urlMatch = body.match(URL_RE);
-      const mentionedUrl = urlMatch && !/reddit\.com|redd\.it/i.test(urlMatch[0]) ? urlMatch[0] : null;
-      const postUrl = `https://www.reddit.com${post.permalink}`;
+      const rawMentionedUrl = urlMatch && !/reddit\.com|redd\.it/i.test(urlMatch[0]) ? urlMatch[0] : null;
+      const mentionedUrl = sanitizeHttpUrl(rawMentionedUrl);
+      const postUrl = sanitizeHttpUrl(`https://www.reddit.com${post.permalink}`);
 
       candidates.push({
         place_id: `reddit:${post.id}`,

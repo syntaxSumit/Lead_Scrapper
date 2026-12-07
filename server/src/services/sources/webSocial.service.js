@@ -3,6 +3,7 @@ const axios = require('axios');
 const cheerio = require('cheerio');
 const crypto = require('crypto');
 const { externalApiQueue } = require('../../middleware/rateLimit');
+const { sanitizeHttpUrl } = require('../../utils/safeHttp');
 
 const DDG_HTML_URL = 'https://html.duckduckgo.com/html/';
 const DDG_LITE_URL = 'https://lite.duckduckgo.com/lite/';
@@ -14,12 +15,12 @@ const DIRECTORY_OR_SOCIAL_RE = /instagram\.com|facebook\.com|fb\.com|justdial\.c
 
 function decodeDdgHref(href) {
   if (!href) return null;
-  if (href.startsWith('http') && !href.includes('duckduckgo.com/l/')) return href;
+  if (href.startsWith('http') && !href.includes('duckduckgo.com/l/')) return sanitizeHttpUrl(href);
   try {
     const full = href.startsWith('//') ? `https:${href}` : href.startsWith('/') ? `https://duckduckgo.com${href}` : href;
     const parsed = new URL(full);
     const uddg = parsed.searchParams.get('uddg');
-    return uddg || full;
+    return sanitizeHttpUrl(uddg || full);
   } catch {
     return null;
   }

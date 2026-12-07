@@ -1,78 +1,140 @@
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const QRCode = require('qrcode');
 const path = require('path');
+const fs = require('fs');
 
-const AUTH_DIR = path.join(__dirname, '..', '..', 'whatsapp-auth');
+const AUTH_BASE_DIR = path.join(__dirname, '..', '..', 'whatsapp-auth');
 
-// In-memory state
-let sock = null;
-let currentQR = null;     // base64 data-url
-let connected = false;
-let phoneNumber = null;
-let connecting = false;
+// Per-user sessions keyed by validated String(userId)
+const sessions = new Map();
 
-async function startSession() {
-  if (connected || connecting) return;
-  connecting = true;
+function sanitizeUserId(userId) {
+  const id = String(userId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
+    throw new Error('Invalid user session id');
+  }
+  return id;
+}
+
+function getOrCreateSession(userId) {
+  const key = sanitizeUserId(userId);
+  if (!sessions.has(key)) {
+    sessions.set(key, {
+      userId: key,
+      authDir: path.join(AUTH_BASE_DIR, key),
+      sock: null,
+      currentQR: null,
+      connected: false,
+      phoneNumber: null,
+      connecting: false,
+      manualDisconnect: false,
+      reconnectTimer: null,
+    });
+  }
+  return sessions.get(key);
+}
+
+function cleanupSocket(session) {
+  if (session.reconnectTimer) {
+    clearTimeout(session.reconnectTimer);
+    session.reconnectTimer = null;
+  }
+  if (session.sock) {
+    try {
+      session.sock.ev?.removeAllListeners();
+      session.sock.end?.();
+    } catch {
+      // ignore socket teardown errors
+    }
+    session.sock = null;
+  }
+}
+
+async function startSession(userId) {
+  const session = getOrCreateSession(userId);
+  if (session.connected || session.connecting) return;
+
+  session.connecting = true;
+  session.manualDisconnect = false;
+  cleanupSocket(session);
 
   try {
-    const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    fs.mkdirSync(session.authDir, { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(session.authDir);
     const { version } = await fetchLatestBaileysVersion();
 
-    sock = makeWASocket({
+    const sock = makeWASocket({
       version,
       auth: state,
       printQRInTerminal: false,
       // shortcut: no message history sync needed; we only send outbound
       syncFullHistory: false,
     });
+    session.sock = sock;
 
     sock.ev.on('creds.update', saveCreds);
 
     sock.ev.on('connection.update', (update) => {
+      if (session.sock !== sock) return;
       const { connection, lastDisconnect, qr } = update;
 
       if (qr) {
-        // Convert QR matrix to data URL for the frontend
         QRCode.toDataURL(qr, { margin: 2, width: 280 }).then(url => {
-          currentQR = url;
+          if (session.sock === sock && !session.connected) {
+            session.currentQR = url;
+          }
         }).catch(() => {});
       }
 
       if (connection === 'open') {
-        connected = true;
-        connecting = false;
-        currentQR = null;
-        phoneNumber = sock.user?.id?.split(':')[0] || sock.user?.id?.split('@')[0] || null;
-        console.log('[whatsapp] Connected as', phoneNumber);
+        session.connected = true;
+        session.connecting = false;
+        session.currentQR = null;
+        session.phoneNumber = sock.user?.id?.split(':')[0] || sock.user?.id?.split('@')[0] || null;
+        console.log(`[whatsapp:${session.userId}] Connected as`, session.phoneNumber);
       }
 
       if (connection === 'close') {
-        connected = false;
-        connecting = false;
-        currentQR = null;
-        phoneNumber = null;
+        session.connected = false;
+        session.connecting = false;
+        session.currentQR = null;
+        session.phoneNumber = null;
 
         const statusCode = lastDisconnect?.error?.output?.statusCode;
-        const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
+        const shouldReconnect = !session.manualDisconnect && statusCode !== DisconnectReason.loggedOut;
+
+        cleanupSocket(session);
 
         if (shouldReconnect) {
-          console.log('[whatsapp] Reconnecting...');
-          setTimeout(() => startSession(), 3000);
+          console.log(`[whatsapp:${session.userId}] Reconnecting...`);
+          session.reconnectTimer = setTimeout(() => {
+            session.reconnectTimer = null;
+            startSession(session.userId).catch(() => {});
+          }, 3000);
         } else {
-          console.log('[whatsapp] Logged out, session cleared');
-          sock = null;
+          console.log(`[whatsapp:${session.userId}] Logged out, session cleared`);
         }
       }
     });
   } catch (err) {
-    connecting = false;
-    console.error('[whatsapp] Session start error:', err.message);
+    session.connecting = false;
+    cleanupSocket(session);
+    console.error(`[whatsapp:${session?.userId}] Session start error:`, err.message);
+    throw err;
   }
 }
 
-function getStatus() {
-  return { connected, qr: currentQR, phoneNumber, connecting };
+function getStatus(userId) {
+  if (!userId) return { connected: false, qr: null, phoneNumber: null, connecting: false };
+  const key = sanitizeUserId(userId);
+  const s = sessions.get(key);
+  if (!s) return { connected: false, qr: null, phoneNumber: null, connecting: false };
+  return {
+    connected: s.connected,
+    qr: s.currentQR,
+    phoneNumber: s.phoneNumber,
+    connecting: s.connecting,
+  };
 }
 
 /**
@@ -99,27 +161,35 @@ function normalizePhone(raw) {
   return digits + '@s.whatsapp.net';
 }
 
-async function sendMessage(phone, text) {
-  if (!sock || !connected) throw new Error('WhatsApp not connected');
+async function sendMessage(userId, phone, text) {
+  const key = sanitizeUserId(userId);
+  const session = sessions.get(key);
+  if (!session || !session.sock || !session.connected) {
+    throw new Error('WhatsApp not connected');
+  }
   const jid = normalizePhone(phone);
   if (!jid) throw new Error(`Invalid phone number: ${phone}`);
-  await sock.sendMessage(jid, { text });
+  await session.sock.sendMessage(jid, { text });
   return { jid, sent: true };
 }
 
-async function disconnect() {
-  if (sock) {
-    await sock.logout().catch(() => {});
-    sock = null;
-  }
-  connected = false;
-  connecting = false;
-  currentQR = null;
-  phoneNumber = null;
+async function disconnect(userId) {
+  const key = sanitizeUserId(userId);
+  const session = sessions.get(key);
+  if (!session) return;
 
-  // Clean auth folder
-  const fs = require('fs');
-  fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+  session.manualDisconnect = true;
+  if (session.sock) {
+    await session.sock.logout().catch(() => {});
+  }
+  cleanupSocket(session);
+
+  session.connected = false;
+  session.connecting = false;
+  session.currentQR = null;
+  session.phoneNumber = null;
+
+  fs.rmSync(session.authDir, { recursive: true, force: true });
 }
 
 module.exports = { startSession, getStatus, sendMessage, disconnect, normalizePhone };

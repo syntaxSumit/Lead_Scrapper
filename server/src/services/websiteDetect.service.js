@@ -1,6 +1,6 @@
-const axios = require('axios');
+const { safeGet } = require('../utils/safeHttp');
 
-const SOCIAL_RE = /facebook\.com|instagram\.com|twitter\.com|x\.com|linktr\.ee|linktree\.com|wa\.me|whatsapp\.com|youtube\.com|linkedin\.com/i;
+const SOCIAL_RE = /facebook\.com|fb\.com|instagram\.com|twitter\.com|x\.com|linktr\.ee|linktree\.com|wa\.me|whatsapp\.com|youtube\.com|linkedin\.com|justdial\.com|indiamart\.com|sulekha\.com|yelp\.com/i;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const IGNORED_EMAIL_RE = /\.(png|jpe?g|gif|svg|webp|css|js)$|@(example\.com|sentry\.io|wixpress\.com|w3\.org|schema\.org)/i;
 
@@ -21,18 +21,25 @@ async function detectWebsiteInfo(url) {
   if (SOCIAL_RE.test(url)) return { status: 'SOCIAL_ONLY', email: null };
 
   try {
-    // shortcut: 3s fast probe; prevents search stalls on slow/unreachable sites
-    const res = await axios.get(url, {
-      timeout: 3000,
+    // shortcut: 4s fast SSRF-safe probe; prevents search stalls & internal network access
+    const res = await safeGet(url, {
+      timeout: 4000,
       maxRedirects: 3,
-      maxContentLength: 500000,
+      maxContentLength: 2000000,
+      maxBodyLength: 2000000,
       validateStatus: () => true,
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) LeadScout/1.0' },
     });
     const status = res.status >= 400 ? 'BROKEN' : 'HAS_WEBSITE';
-    const email = status === 'HAS_WEBSITE' ? extractEmail(res.data) : null;
+    const email = status === 'HAS_WEBSITE' && typeof res.data === 'string'
+      ? extractEmail(res.data.slice(0, 250000))
+      : null;
     return { status, email };
-  } catch {
+  } catch (err) {
+    // Large valid HTML sites exceeding maxContentLength should not be misclassified as BROKEN
+    if (err?.code === 'ERR_BAD_RESPONSE' && /maxContentLength/i.test(err.message || '')) {
+      return { status: 'HAS_WEBSITE', email: null };
+    }
     return { status: 'BROKEN', email: null };
   }
 }

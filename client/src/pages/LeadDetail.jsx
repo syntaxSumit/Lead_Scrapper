@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useId } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import AnalyzerPanel from '../components/analyzer/AnalyzerPanel.jsx';
 import OutreachModal from '../components/outreach/OutreachModal.jsx';
@@ -22,6 +22,7 @@ const PIPELINE_OPTIONS = [
 export default function LeadDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const notesId = useId();
 
   const [lead, setLead] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -30,25 +31,36 @@ export default function LeadDetail() {
   const [notes, setNotes] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
     async function load() {
       try {
         const { data } = await getLead(id);
+        if (cancelled) return;
         setLead(data);
         setNotes(data.notes || '');
       } catch {
-        toast.error('Failed to load lead details');
+        if (!cancelled) toast.error('Failed to load lead details');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
+    return () => { cancelled = true; };
   }, [id]);
+
+  function syncLeadState(updated) {
+    setLead(updated);
+    if (updated?.notes !== undefined) {
+      setNotes(updated.notes || '');
+    }
+  }
 
   async function handleAnalyze() {
     setAnalyzing(true);
     try {
       const { data } = await analyzeLead(id);
-      setLead(data);
+      syncLeadState(data);
       toast.success(data.pitchPlaybook ? 'Audit and pitch playbook ready' : 'Analysis refreshed successfully');
     } catch {
       toast.error('Analysis failed');
@@ -60,7 +72,7 @@ export default function LeadDetail() {
   async function handleSaveNotes() {
     try {
       const { data } = await updateLead(id, { notes });
-      setLead(data);
+      syncLeadState(data);
       toast.success('Notes saved');
     } catch {
       toast.error('Could not save notes');
@@ -70,7 +82,7 @@ export default function LeadDetail() {
   async function handlePipelineChange(status) {
     try {
       const { data } = await updateLead(id, { pipelineStatus: status });
-      setLead(data);
+      syncLeadState(data);
       toast.success(`Pipeline moved to ${status}`);
     } catch {
       toast.error('Failed to update status');
@@ -120,31 +132,32 @@ export default function LeadDetail() {
 
           <div className="md:col-span-2 flex flex-col sm:flex-row items-end gap-2">
             <div className="flex-1 w-full">
-              <label className="text-xs font-medium text-slate-400 block mb-1">
+              <label htmlFor={notesId} className="text-xs font-medium text-slate-400 block mb-1">
                 Internal Outreach Notes
               </label>
               <input
+                id={notesId}
                 className="input-aesthetic w-full text-xs"
                 placeholder="e.g. Spoke to owner Ramesh, follow up Tuesday..."
                 value={notes}
                 onChange={e => setNotes(e.target.value)}
               />
             </div>
-            <Button size="sm" variant="secondary" onClick={handleSaveNotes}>
+            <Button type="button" size="sm" variant="secondary" onClick={handleSaveNotes}>
               Save Note
             </Button>
           </div>
         </Card>
 
         {/* Full Analyzer Report Component */}
-        <AnalyzerPanel lead={lead} onAnalyze={handleAnalyze} analyzing={analyzing} onLeadUpdate={updated => setLead(updated)} />
+        <AnalyzerPanel lead={lead} onAnalyze={handleAnalyze} analyzing={analyzing} onLeadUpdate={syncLeadState} />
       </div>
 
       <OutreachModal
         open={showOutreach}
         onClose={() => setShowOutreach(false)}
         lead={lead}
-        onLeadUpdate={updated => setLead(updated)}
+        onLeadUpdate={syncLeadState}
       />
     </div>
   );

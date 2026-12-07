@@ -1,7 +1,16 @@
+const SIZE_CLASSES = {
+  3: 'w-3 h-3',
+  4: 'w-4 h-4',
+  5: 'w-5 h-5',
+  6: 'w-6 h-6',
+  8: 'w-8 h-8',
+};
+
 export default function Spinner({ size = 5, className = '' }) {
+  const sizeCls = SIZE_CLASSES[size] || 'w-5 h-5';
   return (
     <svg
-      className={`animate-spin w-${size} h-${size} text-emerald-400 ${className}`}
+      className={`animate-spin ${sizeCls} text-emerald-400 ${className}`}
       fill="none"
       viewBox="0 0 24 24"
       aria-hidden="true"

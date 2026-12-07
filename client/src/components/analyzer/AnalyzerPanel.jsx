@@ -5,12 +5,22 @@ import ScoreGauge from './ScoreGauge.jsx';
 import ChecklistCard from './ChecklistCard.jsx';
 import PitchPlaybook from './PitchPlaybook.jsx';
 import { IconMapPin, IconFileText, IconSparkles, IconExternalLink } from '../ui/Icons.jsx';
-import { scoreBg, statusBg, sourceMeta } from '../../utils/format.js';
+import { scoreBg, statusBg, sourceMeta, safeHttpUrl } from '../../utils/format.js';
 
 export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate }) {
   if (!lead) return null;
 
   const analysis = lead.analysis;
+  const safeWebsiteUrl = safeHttpUrl(lead.websiteUrl);
+  const safeSourceUrl = safeHttpUrl(lead.sourceUrl) || safeHttpUrl(lead.mapsUrl);
+  const fallbackMapsUrl =
+    lead.lat != null && lead.lng != null
+      ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lng}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+          lead.name + ' ' + (lead.address || '')
+        )}`;
+  const externalHref = safeSourceUrl || fallbackMapsUrl;
+  const hasFailedAnalysis = Boolean(analysis && (analysis.error || analysis.overallScore == null));
 
   const handlePrint = () => {
     window.print();
@@ -41,31 +51,23 @@ export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate
               Intent Signal: {lead.intentSignal}
             </p>
           )}
-          {lead.websiteUrl && /^https?:\/\//i.test(lead.websiteUrl) && (
+          {safeWebsiteUrl && (
             <a
-              href={lead.websiteUrl}
+              href={safeWebsiteUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="text-xs text-emerald-400 hover:underline mt-1 inline-block"
             >
-              {lead.websiteUrl} ↗
+              {safeWebsiteUrl} ↗
             </a>
           )}
         </div>
 
         <div className="flex items-center gap-2 no-print">
           <a
-            href={
-              lead.sourceUrl ||
-              lead.mapsUrl ||
-              (lead.lat && lead.lng
-                ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lng}`
-                : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                    lead.name + ' ' + (lead.address || '')
-                  )}`)
-            }
+            href={externalHref}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center justify-center gap-1.5 font-medium rounded-xl text-xs px-3.5 py-2 bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.09] hover:border-white/[0.18] transition-all"
             title={`Open on ${sourceMeta(lead.source).label}`}
           >
@@ -93,6 +95,18 @@ export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate
           </p>
           <Button onClick={() => onAnalyze(lead._id)} disabled={analyzing}>
             {analyzing ? 'Auditing & building pitch…' : 'Run Full AI Analysis'}
+          </Button>
+        </Card>
+      ) : hasFailedAnalysis ? (
+        <Card className="p-8 text-center border border-rose-500/30 bg-rose-950/15">
+          <p className="text-sm font-semibold text-rose-300 mb-2">
+            Website Audit Could Not Complete
+          </p>
+          <p className="text-xs text-slate-300 mb-4 max-w-md mx-auto">
+            {analysis.error || 'The target URL could not be audited.'}
+          </p>
+          <Button onClick={() => onAnalyze(lead._id)} disabled={analyzing} variant="secondary">
+            {analyzing ? 'Retrying audit…' : 'Retry Audit'}
           </Button>
         </Card>
       ) : (

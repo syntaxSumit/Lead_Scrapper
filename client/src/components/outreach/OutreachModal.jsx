@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useId } from 'react';
 import Modal from '../ui/Modal.jsx';
 import Button from '../ui/Button.jsx';
 import Select from '../ui/Select.jsx';
@@ -17,6 +17,10 @@ const LANGUAGES = [
 ];
 
 export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waConnected = false }) {
+  const emailToId = useId();
+  const emailSubjectId = useId();
+  const emailBodyId = useId();
+
   const [lang, setLang] = useState('english');
   const [activeTab, setActiveTab] = useState('whatsapp');
   const [loading, setLoading] = useState(false);
@@ -30,29 +34,40 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
 
   useEffect(() => {
     setIsWaReady(waConnected);
-    if (open && !waConnected) {
-      getWAStatus().then(r => setIsWaReady(Boolean(r.data?.connected))).catch(() => {});
-    }
+    if (!open || waConnected) return undefined;
+    let cancelled = false;
+    getWAStatus()
+      .then(r => { if (!cancelled) setIsWaReady(Boolean(r.data?.connected)); })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, [open, waConnected]);
 
+  // Only reset draft fields & default tab when opening or switching to a different lead
   useEffect(() => {
-    if (!lead) return;
+    if (!lead || !open) return;
     setWaText(lead.outreach?.whatsapp || '');
     setEmailTo(lead.email || '');
     setEmailSubject(lead.outreach?.emailSubject || '');
     setEmailBody(lead.outreach?.emailBody || '');
-    // If lead has email but no phone, open Email tab by default
+    if (lead.outreach?.language) setLang(lead.outreach.language);
     if (!lead.phone && lead.email) setActiveTab('email');
     else setActiveTab('whatsapp');
-  }, [lead?._id, lead?.outreach?.generatedAt, lead?.email]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lead?._id, open]);
 
   if (!lead) return null;
 
   const outreach = lead.outreach;
   const phone = lead.phone || '';
   const waUrl = waLink(phone, waText);
-  const mailtoUrl = emailSubject ? mailtoLink({ to: emailTo, subject: emailSubject, body: emailBody }) : '#';
-  const gmailUrl = emailSubject ? gmailLink({ to: emailTo, subject: emailSubject, body: emailBody }) : '#';
+  const hasValidWa = waUrl !== '#';
+  const hasEmailContent = Boolean(emailSubject.trim() || emailBody.trim());
+  const mailtoUrl = hasEmailContent
+    ? mailtoLink({ to: emailTo.trim(), subject: emailSubject, body: emailBody })
+    : '#';
+  const gmailUrl = hasEmailContent
+    ? gmailLink({ to: emailTo.trim(), subject: emailSubject, body: emailBody })
+    : '#';
 
   async function handleGenerate() {
     setLoading(true);
@@ -89,7 +104,7 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
     try {
       const { data } = await updateLead(lead._id, {
         pipelineStatus: 'CONTACTED',
-        email: emailTo || undefined,
+        email: emailTo.trim() || undefined,
         notes: lead.notes || `Contacted via ${channel}`,
       });
       onLeadUpdate?.(data);
@@ -99,16 +114,19 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
     }
   }
 
-  function copyText(text) {
+  async function copyText(text) {
     if (!text) return;
-    navigator.clipboard.writeText(text);
-    toast.success('Copied to clipboard');
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('Copied to clipboard');
+    } catch {
+      toast.error('Copy failed');
+    }
   }
 
   return (
     <Modal open={open} onClose={onClose} title={`Outreach — ${lead.name}`} size="lg">
       <div className="space-y-4">
-        {/* Language selector & trigger */}
         <div className="flex flex-col sm:flex-row items-end gap-3 bg-surface2 p-3.5 rounded-xl border border-border">
           <div className="flex-1 w-full">
             <Select
@@ -118,7 +136,7 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
               onChange={e => setLang(e.target.value)}
             />
           </div>
-          <Button onClick={handleGenerate} disabled={loading} className="w-full sm:w-auto h-[42px]">
+          <Button type="button" onClick={handleGenerate} disabled={loading} className="w-full sm:w-auto h-[42px]">
             {loading ? <><Spinner size={4} /> Crafting Pitch…</> : <><IconSparkles className="w-4 h-4" /> Generate Pitch</>}
           </Button>
         </div>
@@ -129,7 +147,6 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
           </div>
         ) : (
           <div className="space-y-3">
-            {/* Tab navigation */}
             <div role="tablist" className="flex border-b border-border text-xs font-medium">
               <button
                 type="button"
@@ -174,7 +191,6 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
               </button>
             </div>
 
-            {/* WhatsApp Tab */}
             {activeTab === 'whatsapp' && (
               <div className="space-y-3">
                 <textarea
@@ -185,20 +201,20 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
                   aria-label="WhatsApp message"
                 />
                 <div className="flex flex-wrap gap-2 justify-end items-center">
-                  <Button size="sm" variant="secondary" onClick={() => copyText(waText)}>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => copyText(waText)}>
                     Copy Text
                   </Button>
-                  {phone ? (
+                  {hasValidWa ? (
                     <>
                       {isWaReady && (
-                        <Button size="sm" variant="primary" onClick={handleSendConnectedWA} disabled={sendingWA}>
+                        <Button type="button" size="sm" variant="primary" onClick={handleSendConnectedWA} disabled={sendingWA}>
                           {sendingWA ? <><Spinner size={3} /> Sending…</> : <><IconSend className="w-3.5 h-3.5" /> Send via WhatsApp</>}
                         </Button>
                       )}
                       <a
                         href={waUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         onClick={() => handleMarkContacted('WhatsApp')}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/30 transition-colors"
                       >
@@ -207,19 +223,19 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
                     </>
                   ) : (
                     <span className="text-xs text-amber-400">
-                      No phone number listed — use the Email tab instead.
+                      No valid WhatsApp number listed — use the Email tab instead.
                     </span>
                   )}
                 </div>
               </div>
             )}
 
-            {/* Email Tab */}
             {activeTab === 'email' && (
               <div className="space-y-3">
                 <div>
-                  <label className="text-xs text-slate-400 font-medium block mb-1">Client Email (To)</label>
+                  <label htmlFor={emailToId} className="text-xs text-slate-400 font-medium block mb-1">Client Email (To)</label>
                   <input
+                    id={emailToId}
                     type="email"
                     placeholder="Enter or verify client email (auto-extracted when available on website)…"
                     value={emailTo}
@@ -228,16 +244,18 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-400 font-medium block mb-1">Subject</label>
+                  <label htmlFor={emailSubjectId} className="text-xs text-slate-400 font-medium block mb-1">Subject</label>
                   <input
+                    id={emailSubjectId}
                     value={emailSubject}
                     onChange={e => setEmailSubject(e.target.value)}
                     className="input text-xs font-medium w-full"
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-400 font-medium block mb-1">Body</label>
+                  <label htmlFor={emailBodyId} className="text-xs text-slate-400 font-medium block mb-1">Body</label>
                   <textarea
+                    id={emailBodyId}
                     rows={7}
                     value={emailBody}
                     onChange={e => setEmailBody(e.target.value)}
@@ -246,6 +264,7 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
                 </div>
                 <div className="flex flex-wrap gap-2 justify-end items-center">
                   <Button
+                    type="button"
                     size="sm"
                     variant="secondary"
                     onClick={() => copyText(`To: ${emailTo}\nSubject: ${emailSubject}\n\n${emailBody}`)}
@@ -253,6 +272,7 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
                     Copy Email
                   </Button>
                   <Button
+                    type="button"
                     size="sm"
                     variant="ghost"
                     onClick={() => handleMarkContacted('Email')}
@@ -260,27 +280,30 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
                   >
                     <IconCheck className="w-3.5 h-3.5 text-emerald-400" /> Mark Contacted
                   </Button>
-                  <a
-                    href={mailtoUrl}
-                    onClick={() => handleMarkContacted('Email')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#122c22] hover:bg-[#18382c] text-emerald-100 border border-emerald-500/25 transition-colors"
-                  >
-                    <IconMail className="w-3.5 h-3.5" /> Mail App
-                  </a>
-                  <a
-                    href={gmailUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={() => handleMarkContacted('Gmail')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-sm border border-emerald-400/30 transition-all"
-                  >
-                    <IconMail className="w-3.5 h-3.5" /> Open in Gmail
-                  </a>
+                  {hasEmailContent && (
+                    <>
+                      <a
+                        href={mailtoUrl}
+                        onClick={() => handleMarkContacted('Email')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#122c22] hover:bg-[#18382c] text-emerald-100 border border-emerald-500/25 transition-colors"
+                      >
+                        <IconMail className="w-3.5 h-3.5" /> Mail App
+                      </a>
+                      <a
+                        href={gmailUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => handleMarkContacted('Gmail')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-sm border border-emerald-400/30 transition-all"
+                      >
+                        <IconMail className="w-3.5 h-3.5" /> Open in Gmail
+                      </a>
+                    </>
+                  )}
                 </div>
               </div>
             )}
 
-            {/* Cold Call Tab */}
             {activeTab === 'phone' && (
               <div className="space-y-3">
                 <p className="text-xs text-slate-400">
@@ -290,7 +313,7 @@ export default function OutreachModal({ open, onClose, lead, onLeadUpdate, waCon
                   {outreach.callScript}
                 </div>
                 <div className="flex flex-wrap gap-2 justify-end">
-                  <Button size="sm" variant="secondary" onClick={() => copyText(outreach.callScript)}>
+                  <Button type="button" size="sm" variant="secondary" onClick={() => copyText(outreach.callScript)}>
                     Copy Script
                   </Button>
                   {phone && (

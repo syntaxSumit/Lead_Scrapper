@@ -81,6 +81,8 @@ export default function SwarmLauncher({ onSwarmComplete }) {
 
   const wasRunningRef = useRef(false);
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const pollSeqRef = useRef(0);
   const onSwarmCompleteRef = useRef(onSwarmComplete);
 
   useEffect(() => {
@@ -141,9 +143,12 @@ export default function SwarmLauncher({ onSwarmComplete }) {
   }
 
   async function fetchSwarmStatus({ allowCompletion = false } = {}) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    const reqSeq = ++pollSeqRef.current;
     try {
       const { data } = await getNicheSwarmStatus();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || reqSeq !== pollSeqRef.current) return;
       const next = data?.state ?? data;
       if (!next) return;
 
@@ -164,6 +169,8 @@ export default function SwarmLauncher({ onSwarmComplete }) {
       }
     } catch {
       // Silent retry on transient polling failure
+    } finally {
+      inFlightRef.current = false;
     }
   }
 
@@ -177,10 +184,21 @@ export default function SwarmLauncher({ onSwarmComplete }) {
 
   useEffect(() => {
     if (!status?.running) return undefined;
-    const timer = setInterval(() => {
-      fetchSwarmStatus({ allowCompletion: true });
-    }, POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timerId = null;
+
+    const tick = async () => {
+      await fetchSwarmStatus({ allowCompletion: true });
+      if (!cancelled && mountedRef.current) {
+        timerId = setTimeout(tick, POLL_INTERVAL_MS);
+      }
+    };
+
+    timerId = setTimeout(tick, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
   }, [status?.running]);
 
   async function handleLaunch(e) {
@@ -191,11 +209,13 @@ export default function SwarmLauncher({ onSwarmComplete }) {
     if (combinedNiches.length > MAX_NICHES) {
       return toast.error(`Select up to ${MAX_NICHES} niches per swarm`);
     }
-    if (!form.state.trim() && !form.location.trim() && !form.lat) {
+    const hasCoords = form.lat != null && form.lng != null;
+    if (!form.state.trim() && !form.location.trim() && !hasCoords) {
       return toast.error('Please enter a city/area, state/region, or use GPS');
     }
 
     setLaunching(true);
+    pollSeqRef.current += 1;
     try {
       const payload = {
         niches: combinedNiches,
@@ -315,8 +335,9 @@ export default function SwarmLauncher({ onSwarmComplete }) {
                   GPS: {form.lat?.toFixed(3)}, {form.lng?.toFixed(3)}
                   <button
                     type="button"
+                    disabled={isRunning}
                     aria-label="Clear GPS location"
-                    className="ml-1 text-slate-400 hover:text-rose-400 text-sm leading-none"
+                    className="ml-1 text-slate-400 hover:text-rose-400 text-sm leading-none disabled:opacity-50"
                     onClick={() => setForm(p => ({ ...p, lat: null, lng: null, useLocation: false }))}
                   >
                     ×

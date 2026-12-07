@@ -23,7 +23,7 @@ export default function StatsBar({ stats, activeFilters = {}, onQuickFilter }) {
   const isActive = (filter) => {
     const keys = Object.keys(filter);
     if (keys.length === 0) {
-      return !activeFilters.websiteStatus && !activeFilters.scoreLabel && !activeFilters.pipelineStatus && !activeFilters.hasEmail && !activeFilters.search;
+      return !activeFilters.source && !activeFilters.websiteStatus && !activeFilters.scoreLabel && !activeFilters.pipelineStatus && !activeFilters.hasEmail && !activeFilters.search;
     }
     return keys.every(k => activeFilters[k] === filter[k]);
   };

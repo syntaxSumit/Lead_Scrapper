@@ -12,7 +12,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const mongoSanitize = require('express-mongo-sanitize');
 const { connectDB } = require('./config/db');
-const { apiLimiter, authLimiter } = require('./middleware/rateLimit');
+const { apiLimiter, pollingLimiter, expensiveLimiter } = require('./middleware/rateLimit');
 
 const authRoutes = require('./routes/auth');
 const placesRoutes = require('./routes/places');
@@ -29,11 +29,21 @@ app.set('trust proxy', 1);
 // HIGH-03: Security headers via Helmet
 app.use(helmet());
 
-// HIGH-03: Tighter CORS — allow configured CLIENT_URL, localhost, and Vercel domains
+// HIGH-03: Tighter CORS — allow exact configured CLIENT_URL origins, plus localhost in non-production
 const configuredOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
   .map(o => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
+
+function isLocalhostOrigin(origin) {
+  if (process.env.NODE_ENV === 'production') return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
 
 app.use(cors({
   origin: (origin, cb) => {
@@ -42,15 +52,14 @@ app.use(cors({
     const cleanOrigin = origin.replace(/\/+$/, '');
     const isAllowed =
       configuredOrigins.includes(cleanOrigin) ||
-      cleanOrigin.endsWith('.vercel.app') ||
-      cleanOrigin.includes('localhost');
+      isLocalhostOrigin(cleanOrigin);
 
     if (isAllowed) return cb(null, true);
     console.warn(`[CORS blocked] Origin: ${origin}`);
     cb(null, false);
   },
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
@@ -60,6 +69,12 @@ app.use(express.json({ limit: '2mb' }));
 app.use(mongoSanitize());
 
 app.use('/api/', apiLimiter);
+app.get('/api/places/swarm/status', pollingLimiter);
+app.get('/api/whatsapp/status', pollingLimiter);
+app.get('/api/whatsapp/campaign/status', pollingLimiter);
+app.post('/api/places/search', expensiveLimiter);
+app.post('/api/places/swarm/start', expensiveLimiter);
+app.use('/api/analyze', expensiveLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/places', placesRoutes);
@@ -69,15 +84,24 @@ app.use('/api/outreach', outreachRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 
 app.get('/health', (req, res) => res.json({ status: 'ok', ts: new Date() }));
+app.get('/api/health', (req, res) => res.json({ status: 'ok', ts: new Date() }));
 
-// MED-01: Global error handler — hide stack traces in production
+// MED-01: Global error handler — normalize Mongoose errors & hide stack traces in production
 app.use((err, req, res, _next) => {
-  console.error('[error]', err.message, err.stack);
+  console.error('[error]', err.message);
+  let status = err.statusCode || err.status || 500;
+  let message = err.message || 'Internal server error';
+
+  if (err.name === 'CastError' || err.name === 'ValidationError') {
+    status = 400;
+  } else if (err.code === 11000) {
+    status = 409;
+    message = 'Duplicate record already exists';
+  }
+
   const isProduction = process.env.NODE_ENV === 'production';
-  res.status(err.status || 500).json({
-    error: isProduction && (!err.status || err.status >= 500)
-      ? 'Internal server error'
-      : err.message || 'Internal server error',
+  res.status(status).json({
+    error: isProduction && status >= 500 ? 'Internal server error' : message,
   });
 });
 

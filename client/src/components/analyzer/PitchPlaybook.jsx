@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Card from '../ui/Card.jsx';
 import Button from '../ui/Button.jsx';
 import Spinner from '../ui/Spinner.jsx';
@@ -13,10 +13,14 @@ const LANGS = [
   { value: 'english', label: 'English' },
 ];
 
-function copy(text) {
+async function copy(text) {
   if (!text) return;
-  navigator.clipboard.writeText(text);
-  toast.success('Copied');
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success('Copied');
+  } catch {
+    toast.error('Copy failed');
+  }
 }
 
 function CopyBtn({ text, label = 'Copy' }) {
@@ -40,6 +44,10 @@ export default function PitchPlaybook({ lead, onLeadUpdate }) {
   const [lang, setLang] = useState(p?.language || 'english');
   const [loading, setLoading] = useState(false);
   const [openObj, setOpenObj] = useState(0);
+
+  useEffect(() => {
+    if (p?.language) setLang(p.language);
+  }, [lead._id, p?.language]);
 
   async function regenerate(language = lang) {
     setLoading(true);
@@ -96,8 +104,8 @@ export default function PitchPlaybook({ lead, onLeadUpdate }) {
     );
   }
 
-  const digits = (lead.phone || '').replace(/\D/g, '').replace(/^0+/, '');
-  const wa = digits.length >= 10 ? waLink(digits.length === 10 ? '91' + digits : digits, p.firstMessage || '') : null;
+  const rawWa = waLink(lead.phone, p.firstMessage || '');
+  const wa = rawWa !== '#' ? rawWa : null;
 
   return (
     <Card className="p-5 print-break">
@@ -196,6 +204,7 @@ export default function PitchPlaybook({ lead, onLeadUpdate }) {
               <div key={i} className="rounded-xl border border-white/[0.07] bg-white/[0.02] overflow-hidden">
                 <button
                   type="button"
+                  aria-expanded={openObj === i}
                   onClick={() => setOpenObj(openObj === i ? -1 : i)}
                   className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-white/[0.03]"
                 >

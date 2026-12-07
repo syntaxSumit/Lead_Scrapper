@@ -1,3 +1,4 @@
+const pLimit = require('p-limit');
 const Lead = require('../models/Lead');
 const SeenPlace = require('../models/SeenPlace');
 const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
@@ -5,8 +6,10 @@ const { fetchWebSocialCandidates } = require('./sources/webSocial.service');
 const { fetchRedditCandidates } = require('./sources/reddit.service');
 const { detectWebsiteInfo } = require('./websiteDetect.service');
 const { computeLeadScore } = require('./scoring.service');
+const { sanitizeHttpUrl } = require('../utils/safeHttp');
 
 const VALID_SOURCES = ['google_maps', 'web_social', 'reddit'];
+const activeDiscoveryUsers = new Set();
 
 function normalizePhoneDigits(phone) {
   if (!phone) return '';
@@ -115,9 +118,20 @@ async function discoverLeads({
     : ['google_maps'];
 
   if (activeSources.length === 0) {
-    throw new Error('Select at least one valid discovery platform');
+    const err = new Error('Select at least one valid discovery platform');
+    err.statusCode = 400;
+    throw err;
   }
 
+  const userKey = String(userId);
+  if (activeDiscoveryUsers.has(userKey)) {
+    const err = new Error('A search is already in progress');
+    err.statusCode = 409;
+    throw err;
+  }
+  activeDiscoveryUsers.add(userKey);
+
+  try {
   // Load previously seen IDs so user never gets repeats
   const [seenRecords, existingLeads] = await Promise.all([
     SeenPlace.find({ userId }).select('place_id').lean(),
@@ -184,19 +198,22 @@ async function discoverLeads({
 
   const deduped = interleaveBySource(deduplicateCandidates(allRaw, seenIds));
 
-  // Probe websites concurrently for candidates that weren't pre-classified
+  // Probe websites concurrently (bounded to 10 sockets) for candidates that weren't pre-classified
+  const probeLimit = pLimit(10);
   const probed = await Promise.all(
-    deduped.slice(0, targetLimit * 2).map(async item => {
-      if (item.websiteStatus) {
-        return item;
-      }
-      const { status, email } = await detectWebsiteInfo(item.websiteUrl);
-      return {
-        ...item,
-        websiteStatus: status,
-        email: item.email || email || undefined,
-      };
-    })
+    deduped.slice(0, targetLimit * 2).map(item =>
+      probeLimit(async () => {
+        if (item.websiteStatus) {
+          return item;
+        }
+        const { status, email } = await detectWebsiteInfo(item.websiteUrl);
+        return {
+          ...item,
+          websiteStatus: status,
+          email: item.email || email || undefined,
+        };
+      })
+    )
   );
 
   // Segregate leads needing websites vs fallback
@@ -226,7 +243,8 @@ async function discoverLeads({
           update: { $setOnInsert: { userId, place_id: l.place_id, name: l.name } },
           upsert: true,
         },
-      }))
+      })),
+      { ordered: false }
     );
   }
 
@@ -241,7 +259,8 @@ async function discoverLeads({
           update: { $setOnInsert: { userId, place_id: p.place_id, name: p.name } },
           upsert: true,
         },
-      }))
+      })),
+      { ordered: false }
     );
 
     const docs = selected.map(p => {
@@ -258,15 +277,15 @@ async function discoverLeads({
         email: p.email,
         rating: p.rating,
         reviewCount: p.reviewCount,
-        mapsUrl: p.mapsUrl,
-        websiteUrl: p.websiteUrl || null,
+        mapsUrl: sanitizeHttpUrl(p.mapsUrl),
+        websiteUrl: sanitizeHttpUrl(p.websiteUrl),
         websiteStatus: p.websiteStatus || 'UNCHECKED',
         lat: p.lat,
         lng: p.lng,
         openingHours: p.openingHours || [],
         searchQuery: fullLocation ? `${category || query} in ${fullLocation}` : (category || query),
         source: src,
-        sourceUrl: p.sourceUrl,
+        sourceUrl: sanitizeHttpUrl(p.sourceUrl),
         intentSignal: p.intentSignal,
         userId,
       };
@@ -283,7 +302,8 @@ async function discoverLeads({
           update: { $set: doc },
           upsert: true,
         },
-      }))
+      })),
+      { ordered: false }
     );
   }
 
@@ -292,6 +312,9 @@ async function discoverLeads({
     .lean();
 
   return { leads, sourceStats, warnings };
+  } finally {
+    activeDiscoveryUsers.delete(userKey);
+  }
 }
 
 module.exports = {

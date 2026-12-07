@@ -28,6 +28,7 @@ export default function Dashboard() {
   const {
     leads,
     stats,
+    total,
     loading,
     fetchLeads,
     fetchStats,
@@ -45,17 +46,20 @@ export default function Dashboard() {
   const [showAutoOutreach, setShowAutoOutreach] = useState(false);
   const [waConnected, setWaConnected] = useState(false);
   const [searchOpen, setSearchOpen] = useState(true);
+  const [searchRefreshKey, setSearchRefreshKey] = useState(0);
   const [filters, setFilters] = useState(BLANK_FILTERS);
 
+  const loadAllLeads = () => fetchLeads({ limit: 200 });
+
   const { discover, loading: searchLoading } = useDiscovery(async (found) => {
-    await fetchLeads();
+    await loadAllLeads();
     await fetchStats();
     setFilters(BLANK_FILTERS);
     if (found?.length > 0) setSearchOpen(false);
   });
 
   useEffect(() => {
-    fetchLeads();
+    fetchLeads({ limit: 200 });
     fetchStats();
   }, [fetchLeads, fetchStats]);
 
@@ -160,27 +164,31 @@ export default function Dashboard() {
 
       {/* Main Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-4">
-        {/* Discovery Panel (collapsible when leads are loaded) */}
-        {searchOpen ? (
-          <div className="space-y-3 animate-fade-in">
-            <DiscoveryForm
-              onSearch={discover}
-              loading={searchLoading}
-              onCollapse={leads.length > 0 ? () => setSearchOpen(false) : null}
-              onSwarmComplete={async () => {
-                await fetchLeads();
-                await fetchStats();
-                setFilters(BLANK_FILTERS);
-              }}
-            />
-            <SavedSearches onRun={params => discover(params)} />
-          </div>
-        ) : (
+        {/* Discovery Panel (kept mounted via CSS so hiding doesn't cancel an active swarm) */}
+        <div className={searchOpen ? 'space-y-3 animate-fade-in' : 'hidden'}>
+          <DiscoveryForm
+            onSearch={discover}
+            loading={searchLoading}
+            onCollapse={leads.length > 0 ? () => setSearchOpen(false) : null}
+            onSearchSaved={() => setSearchRefreshKey(k => k + 1)}
+            onSwarmComplete={async () => {
+              await loadAllLeads();
+              await fetchStats();
+              setFilters(BLANK_FILTERS);
+            }}
+          />
+          <SavedSearches
+            onRun={params => discover(params)}
+            refreshKey={searchRefreshKey}
+            disabled={searchLoading}
+          />
+        </div>
+        {!searchOpen && (
           <div className="flex flex-wrap items-center justify-between gap-3 bg-surface/90 border border-emerald-500/15 rounded-2xl px-4 py-3">
             <div className="flex items-center gap-2.5 text-xs text-slate-300">
               <IconSearch className="w-4 h-4 text-emerald-400" />
               <span>
-                Showing <strong className="text-white">{leads.length}</strong> active leads. Want leads from another country or category?
+                Showing <strong className="text-white">{leads.length}</strong>{total > leads.length ? ` of ${total}` : ''} active leads. Want leads from another region or category?
               </span>
             </div>
             <Button size="sm" variant="secondary" onClick={() => setSearchOpen(true)}>
@@ -233,9 +241,8 @@ export default function Dashboard() {
 
       <AutoOutreachModal
         open={showAutoOutreach}
-        onClose={() => { setShowAutoOutreach(false); fetchLeads(); fetchStats(); }}
+        onClose={() => { setShowAutoOutreach(false); loadAllLeads(); fetchStats(); }}
         waConnected={waConnected}
-        leadsCount={leads.length}
       />
     </div>
   );

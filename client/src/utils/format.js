@@ -75,3 +75,15 @@ const SOURCE_META = {
 export function sourceMeta(source) {
   return SOURCE_META[source] || SOURCE_META.google_maps;
 }
+
+export function safeHttpUrl(url) {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}

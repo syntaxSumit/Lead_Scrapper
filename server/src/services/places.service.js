@@ -5,6 +5,7 @@ const SeenPlace = require('../models/SeenPlace');
 const { detectWebsiteInfo } = require('./websiteDetect.service');
 const { computeLeadScore } = require('./scoring.service');
 const { externalApiQueue } = require('../middleware/rateLimit');
+const { sanitizeHttpUrl } = require('../utils/safeHttp');
 
 const PLACES_BASE = 'https://places.googleapis.com/v1';
 
@@ -95,7 +96,8 @@ async function fetchGooglePlacesCandidates({
     'places.regularOpeningHours',
   ];
 
-  const isNearby = lat != null && lng != null;
+  const isNearby = Number.isFinite(lat) && Number.isFinite(lng);
+  const clampedRadius = Math.min(Math.max(1, parseFloat(radius) || 50000), 50000);
   const candidates = [];
   let pageToken = null;
   let iteration = 0;
@@ -104,7 +106,7 @@ async function fetchGooglePlacesCandidates({
   do {
     iteration++;
     const googleType = toGoogleType(category);
-    const useNearby = isNearby && targetLimit <= 20 && googleType && googleType !== 'establishment' && iteration === 1;
+    const useNearby = isNearby && !query && targetLimit <= 20 && googleType && googleType !== 'establishment' && iteration === 1;
 
     const endpoint = useNearby
       ? `${PLACES_BASE}/places:searchNearby`
@@ -113,7 +115,7 @@ async function fetchGooglePlacesCandidates({
     const body = useNearby
       ? {
           locationRestriction: {
-            circle: { center: { latitude: lat, longitude: lng }, radius: parseFloat(radius || 50000) },
+            circle: { center: { latitude: lat, longitude: lng }, radius: clampedRadius },
           },
           includedTypes: [googleType],
           maxResultCount: 20,
@@ -122,7 +124,7 @@ async function fetchGooglePlacesCandidates({
       ? {
           textQuery: category || query,
           locationBias: {
-            circle: { center: { latitude: lat, longitude: lng }, radius: parseFloat(radius || 50000) },
+            circle: { center: { latitude: lat, longitude: lng }, radius: clampedRadius },
           },
           maxResultCount: 20,
           ...(pageToken ? { pageToken } : {}),
@@ -167,13 +169,13 @@ async function fetchGooglePlacesCandidates({
         phone: p.internationalPhoneNumber || p.nationalPhoneNumber,
         rating: p.rating,
         reviewCount: p.userRatingCount,
-        mapsUrl: p.googleMapsUri,
-        websiteUrl: p.websiteUri || null,
+        mapsUrl: sanitizeHttpUrl(p.googleMapsUri),
+        websiteUrl: sanitizeHttpUrl(p.websiteUri),
         lat: p.location?.latitude,
         lng: p.location?.longitude,
         openingHours: p.regularOpeningHours?.weekdayDescriptions || [],
         source: 'google_maps',
-        sourceUrl: p.googleMapsUri,
+        sourceUrl: sanitizeHttpUrl(p.googleMapsUri),
       });
     }
 

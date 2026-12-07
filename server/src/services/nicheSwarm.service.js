@@ -4,6 +4,7 @@ const SeenPlace = require('../models/SeenPlace');
 const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
 const { detectWebsiteInfo } = require('./websiteDetect.service');
 const { computeLeadScore } = require('./scoring.service');
+const { sanitizeHttpUrl } = require('../utils/safeHttp');
 
 const MAX_NICHES = 10;
 const WORKER_CONCURRENCY = 3;
@@ -236,24 +237,27 @@ async function runWorkerForNiche({
       if (reviewEligible.some(item => hasWebsiteUrl(item.websiteUrl))) {
         worker.message = 'Checking business websites...';
       }
+      const probeLimit = pLimit(10);
       classified = await Promise.all(
-        reviewEligible.map(async item => {
-          if (!hasWebsiteUrl(item.websiteUrl)) {
+        reviewEligible.map(item =>
+          probeLimit(async () => {
+            if (!hasWebsiteUrl(item.websiteUrl)) {
+              return {
+                ...item,
+                websiteUrl: null,
+                websiteStatus: 'NO_WEBSITE',
+                niche: worker.niche,
+              };
+            }
+            const { status, email } = await detectWebsiteInfo(item.websiteUrl);
             return {
               ...item,
-              websiteUrl: null,
-              websiteStatus: 'NO_WEBSITE',
+              websiteStatus: status,
+              email: item.email || email || undefined,
               niche: worker.niche,
             };
-          }
-          const { status, email } = await detectWebsiteInfo(item.websiteUrl);
-          return {
-            ...item,
-            websiteStatus: status,
-            email: item.email || email || undefined,
-            niche: worker.niche,
-          };
-        })
+          })
+        )
       );
     }
 
@@ -353,7 +357,8 @@ async function executeNicheSwarm({
             update: { $setOnInsert: { userId, place_id: l.place_id, name: l.name } },
             upsert: true,
           },
-        }))
+        })),
+        { ordered: false }
       );
     }
 
@@ -367,7 +372,8 @@ async function executeNicheSwarm({
             update: { $setOnInsert: { userId, place_id: p.place_id, name: p.name } },
             upsert: true,
           },
-        }))
+        })),
+        { ordered: false }
       );
 
       const docs = deduped.map(item => {
@@ -382,15 +388,15 @@ async function executeNicheSwarm({
           email: item.email,
           rating: item.rating,
           reviewCount: item.reviewCount,
-          mapsUrl: item.mapsUrl,
-          websiteUrl: item.websiteUrl || null,
+          mapsUrl: sanitizeHttpUrl(item.mapsUrl),
+          websiteUrl: sanitizeHttpUrl(item.websiteUrl),
           websiteStatus: item.websiteStatus || 'NO_WEBSITE',
           lat: item.lat,
           lng: item.lng,
           openingHours: item.openingHours || [],
           searchQuery: fullLocation ? `${nicheLabel} in ${fullLocation}` : nicheLabel,
           source: item.source || 'google_maps',
-          sourceUrl: item.sourceUrl,
+          sourceUrl: sanitizeHttpUrl(item.sourceUrl),
           userId,
         };
         const scores = computeLeadScore(doc);

@@ -9,6 +9,7 @@ const analysisSchema = new mongoose.Schema({
   conversionIssues:   [String],
   quickWins:          [String],
   suggestedPitchAngle: String,
+  error:              String,
   checks: {
     hasHttps:        Boolean,
     hasViewport:     Boolean,
@@ -22,6 +23,7 @@ const analysisSchema = new mongoose.Schema({
     hasGMapsEmbed:   Boolean,
     hasFavicon:      Boolean,
     imagesHaveAlts:  Boolean,
+    fetchError:      Boolean,
   },
   pageSpeed: {
     performance:   Number,

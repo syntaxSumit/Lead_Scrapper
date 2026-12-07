@@ -11,6 +11,7 @@ function sanitizeCell(value) {
 
 /** Convert leads array to CSV and trigger download */
 export function exportCSV(leads) {
+  if (!Array.isArray(leads) || leads.length === 0) return;
   const cols = [
     'name', 'source', 'category', 'address', 'phone', 'email', 'rating', 'reviewCount',
     'websiteStatus', 'websiteUrl', 'leadScore', 'scoreLabel', 'pipelineStatus', 'intentSignal', 'sourceUrl', 'mapsUrl',
@@ -24,5 +25,5 @@ export function exportCSV(leads) {
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
   a.href = url; a.download = `leadscout-${Date.now()}.csv`; a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

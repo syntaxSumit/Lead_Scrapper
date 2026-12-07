@@ -14,10 +14,14 @@ if (fs.existsSync(keyPath)) {
     process.env.GOOGLE_APPLICATION_CREDENTIALS = keyPath;
     const keyData = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
     googleProjectId = keyData.project_id || process.env.GCP_PROJECT_ID;
-    googleAuth = new GoogleAuth({
-      scopes: ['https://www.googleapis.com/auth/cloud-platform'],
-    });
-    console.log(`[AI] Google Cloud Vertex AI initialized from file for project ${googleProjectId}`);
+    if (googleProjectId) {
+      googleAuth = new GoogleAuth({
+        scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+      });
+      console.log(`[AI] Google Cloud Vertex AI initialized from file for project ${googleProjectId}`);
+    } else {
+      console.warn('[AI] google-key.json missing project_id; Vertex AI disabled');
+    }
   } catch (err) {
     console.error('[AI] Google Cloud Service Account warning:', err.message);
   }
@@ -25,11 +29,15 @@ if (fs.existsSync(keyPath)) {
   try {
     const keyData = JSON.parse(process.env.GCP_SERVICE_ACCOUNT_KEY);
     googleProjectId = keyData.project_id || process.env.GCP_PROJECT_ID;
-    googleAuth = new GoogleAuth({
-      credentials: keyData,
-      scopes: ['https://www.googleapis.com/auth/cloud-platform'],
-    });
-    console.log(`[AI] Google Cloud Vertex AI initialized from env variable for project ${googleProjectId}`);
+    if (googleProjectId) {
+      googleAuth = new GoogleAuth({
+        credentials: keyData,
+        scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+      });
+      console.log(`[AI] Google Cloud Vertex AI initialized from env variable for project ${googleProjectId}`);
+    } else {
+      console.warn('[AI] GCP_SERVICE_ACCOUNT_KEY missing project_id; Vertex AI disabled');
+    }
   } catch (err) {
     console.error('[AI] GCP_SERVICE_ACCOUNT_KEY parse error:', err.message);
   }
@@ -71,7 +79,10 @@ async function callAIGateway({ prompt, systemPrompt, modelName, temperature = 0.
     baseUrl = `${baseUrl}/chat/completions`;
   }
 
-  const apiKey = process.env.AI_API_KEY || process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.AI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    throw new Error('AI_API_KEY is not configured for AI Gateway.');
+  }
   const model = modelName || process.env.AI_MODEL || 'google/gemini-2.5-flash';
 
   const messages = [];
@@ -135,7 +146,10 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
   const model = genAI.getGenerativeModel(modelOptions);
 
   try {
-    const result = await model.generateContent(prompt);
+    const result = await Promise.race([
+      model.generateContent(prompt),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini API timeout after 30s')), 30000)),
+    ]);
     const text = result.response.text();
     return cleanJSONResponse(text);
   } catch (err) {
@@ -147,7 +161,7 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
 async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperature = 0.3 }) {
   const client = await googleAuth.getClient();
   const token = await client.getAccessToken();
-  const selectedModel = modelName || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+  const selectedModel = modelName || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const location = process.env.VERTEX_LOCATION || 'global';
 
   const url = `https://aiplatform.googleapis.com/v1/projects/${googleProjectId}/locations/${location}/publishers/google/models/${selectedModel}:generateContent`;

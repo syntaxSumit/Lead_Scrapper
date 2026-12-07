@@ -1,4 +1,5 @@
-const { discoverLeads } = require('../services/discovery.service');
+const mongoose = require('mongoose');
+const { discoverLeads, VALID_SOURCES } = require('../services/discovery.service');
 const { startNicheSwarm, getNicheSwarmStatus } = require('../services/nicheSwarm.service');
 const SavedSearch = require('../models/SavedSearch');
 
@@ -8,7 +9,6 @@ async function search(req, res, next) {
       query,
       location,
       state,
-      country,
       lat,
       lng,
       radius,
@@ -16,22 +16,32 @@ async function search(req, res, next) {
       limit = 20,
       onlyNeedWebsite = true,
       sources,
-    } = req.body;
+    } = req.body || {};
 
+    if (sources !== undefined && !Array.isArray(sources)) {
+      return res.status(400).json({ error: 'sources must be an array' });
+    }
     const selectedSources = Array.isArray(sources) && sources.length > 0 ? sources : ['google_maps'];
-    const needsLocation = selectedSources.some(s => s !== 'reddit');
+    if (selectedSources.some(s => !VALID_SOURCES.includes(s))) {
+      return res.status(400).json({ error: 'Invalid discovery platform selected' });
+    }
 
-    if (!category && !query && !selectedSources.includes('reddit'))
+    const redditOnly = selectedSources.every(s => s === 'reddit');
+    const parsedLat = lat != null && lat !== '' ? parseFloat(lat) : undefined;
+    const parsedLng = lng != null && lng !== '' ? parseFloat(lng) : undefined;
+    const hasCoords = Number.isFinite(parsedLat) && Number.isFinite(parsedLng);
+
+    if (!category && !query && !redditOnly)
       return res.status(400).json({ error: 'query or category is required' });
-    if (needsLocation && !location && !state && (lat == null || lng == null))
+    if (!redditOnly && !String(location || '').trim() && !String(state || '').trim() && !hasCoords)
       return res.status(400).json({ error: 'Please enter a city/area, state/region, or GPS location' });
 
     const { leads, sourceStats, warnings } = await discoverLeads({
       query,
       location,
       state,
-      lat:    lat != null ? parseFloat(lat) : undefined,
-      lng:    lng != null ? parseFloat(lng) : undefined,
+      lat:    hasCoords ? parsedLat : undefined,
+      lng:    hasCoords ? parsedLng : undefined,
       radius: radius ? parseInt(radius, 10) : undefined,
       category,
       limit:  parseInt(limit, 10) || 20,
@@ -46,10 +56,22 @@ async function search(req, res, next) {
 
 async function saveSearch(req, res, next) {
   try {
-    const { name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, niches, filters } = req.body;
-    if (!name) return res.status(400).json({ error: 'Search name is required' });
+    const { name, query, location, state, lat, lng, radius, limit, category, onlyNeedWebsite, sources, niches, filters } = req.body || {};
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Search name is required' });
+    }
     const doc = await SavedSearch.create({
-      name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, niches, filters,
+      name: name.trim().slice(0, 120),
+      query,
+      location,
+      state,
+      radius,
+      limit,
+      category,
+      onlyNeedWebsite,
+      sources,
+      niches,
+      filters: { ...(filters || {}), ...(Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? { lat: Number(lat), lng: Number(lng) } : {}) },
       userId: req.user._id,
     });
     res.status(201).json(doc);
@@ -65,7 +87,11 @@ async function getSavedSearches(req, res, next) {
 
 async function deleteSavedSearch(req, res, next) {
   try {
-    await SavedSearch.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid saved search ID' });
+    }
+    const deleted = await SavedSearch.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
+    if (!deleted) return res.status(404).json({ error: 'Saved search not found' });
     res.json({ ok: true });
   } catch (e) { next(e); }
 }

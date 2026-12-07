@@ -1,13 +1,17 @@
 import { useState, useEffect } from 'react';
+import { Navigate } from 'react-router-dom';
+import axios from 'axios';
 import Card from '../components/ui/Card.jsx';
 import Input from '../components/ui/Input.jsx';
 import Button from '../components/ui/Button.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 import { IconTarget } from '../components/ui/Icons.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import useStore from '../store/index.js';
 import api from '../api/axios.js';
 
 export default function Login() {
+  const token = useStore(s => s.token);
   const [isRegister, setIsRegister] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -17,8 +21,11 @@ export default function Login() {
 
   // shortcut: warm up Render server early while user types credentials
   useEffect(() => {
-    api.get('/health').catch(() => {});
+    const base = (api.defaults.baseURL || '/api').replace(/\/api\/?$/, '');
+    axios.get(`${base}/health`).catch(() => {});
   }, []);
+
+  if (token) return <Navigate to="/" replace />;
 
   function onSubmit(e) {
     e.preventDefault();
@@ -31,8 +38,7 @@ export default function Login() {
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Background ambient lighting */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none"></div>
+      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none" />
 
       <Card className="w-full max-w-md p-8 shadow-2xl relative z-10 border border-emerald-500/20">
         <div className="text-center mb-7">
@@ -52,6 +58,7 @@ export default function Login() {
             <Input
               label="Full Name"
               type="text"
+              autoComplete="name"
               placeholder="e.g. Alex Morgan"
               value={name}
               onChange={e => setName(e.target.value)}
@@ -62,6 +69,7 @@ export default function Login() {
           <Input
             label="Email Address"
             type="email"
+            autoComplete="email"
             placeholder="you@agency.com"
             value={email}
             onChange={e => setEmail(e.target.value)}
@@ -71,9 +79,11 @@ export default function Login() {
           <Input
             label="Password"
             type="password"
+            autoComplete={isRegister ? 'new-password' : 'current-password'}
             placeholder="••••••••"
             value={password}
             onChange={e => setPassword(e.target.value)}
+            minLength={isRegister ? 8 : undefined}
             required
           />
 

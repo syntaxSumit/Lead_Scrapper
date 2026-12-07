@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { IconCheck } from './Icons.jsx';
 
 export default function Select({ label, options = [], value = '', onChange, disabled = false, className = '', ...props }) {
+  const labelId = useId();
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState({ top: 0, left: 0, width: 200, flip: false });
   const btnRef = useRef(null);
@@ -58,11 +59,12 @@ export default function Select({ label, options = [], value = '', onChange, disa
 
   return (
     <div className="flex flex-col gap-1.5">
-      {label && <label className="text-xs font-medium text-slate-300 tracking-wide">{label}</label>}
+      {label && <label id={labelId} className="text-xs font-medium text-slate-300 tracking-wide">{label}</label>}
       <button
         ref={btnRef}
         type="button"
         disabled={disabled}
+        aria-labelledby={label ? labelId : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => !disabled && setOpen(o => !o)}

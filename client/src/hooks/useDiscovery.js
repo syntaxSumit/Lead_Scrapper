@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { searchPlaces } from '../api/places';
 
@@ -10,8 +10,11 @@ const SOURCE_SHORT = {
 
 export function useDiscovery(onSuccess) {
   const [loading, setLoading] = useState(false);
+  const inFlightRef = useRef(false);
 
-  async function discover(params) {
+  const discover = useCallback(async (params) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     try {
       const { data } = await searchPlaces(params);
@@ -24,13 +27,14 @@ export function useDiscovery(onSuccess) {
       if (Array.isArray(data.warnings) && data.warnings.length > 0) {
         toast(`Partial warning: ${data.warnings[0]}`, { icon: '⚠️' });
       }
-      onSuccess?.(data.leads);
+      await onSuccess?.(data.leads);
     } catch (err) {
       toast.error(err.response?.data?.error || 'Search failed');
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
-  }
+  }, [onSuccess]);
 
   return { discover, loading };
 }
