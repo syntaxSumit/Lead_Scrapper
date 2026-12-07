@@ -7,13 +7,6 @@ const {
 } = require('../src/services/discovery.service');
 const { computeLeadScore } = require('../src/services/scoring.service');
 const {
-  fetchOsmCandidates,
-  NOMINATIM_URL,
-  PHOTON_URL,
-  OVERPASS_MIRRORS,
-  ipv4HttpsAgent,
-} = require('../src/services/sources/osm.service');
-const {
   fetchWebSocialCandidates,
   DDG_HTML_URL,
   DDG_LITE_URL,
@@ -50,8 +43,8 @@ async function runTests() {
   // 1. Valid sources list
   assert.deepStrictEqual(
     VALID_SOURCES,
-    ['google_maps', 'openstreetmap', 'web_social', 'reddit'],
-    'VALID_SOURCES should include all 4 platforms'
+    ['google_maps', 'web_social', 'reddit'],
+    'VALID_SOURCES should include all 3 active platforms'
   );
 
   // 2. Cross-platform deduplication & enrichment merge
@@ -64,11 +57,11 @@ async function runTests() {
       source: 'google_maps',
     },
     {
-      place_id: 'osm:node/99',
+      place_id: 'web:99',
       name: 'Glow Salon & Spa',
       phone: '09876543210', // same normalized 10 digits
       email: 'hello@glowsalon.in',
-      source: 'openstreetmap',
+      source: 'web_social',
     },
     {
       place_id: 'reddit:abc12',
@@ -94,11 +87,11 @@ async function runTests() {
     { place_id: '1', source: 'google_maps' },
     { place_id: '2', source: 'google_maps' },
     { place_id: '3', source: 'reddit' },
-    { place_id: '4', source: 'openstreetmap' },
+    { place_id: '4', source: 'web_social' },
   ]);
   assert.deepStrictEqual(
     interleaved.map(x => x.source),
-    ['google_maps', 'reddit', 'openstreetmap', 'google_maps'],
+    ['google_maps', 'reddit', 'web_social', 'google_maps'],
     'Should interleave round-robin across platforms'
   );
 
@@ -125,7 +118,6 @@ async function runTests() {
   assert.strictEqual(mapsScore.scoreLabel, 'HOT');
 
   // 5. Empty input edge cases on new source fetchers
-  assert.deepStrictEqual(await fetchOsmCandidates({ category: '', query: '' }), []);
   assert.deepStrictEqual(await fetchWebSocialCandidates({ category: '', query: '' }), []);
   assert.strictEqual(typeof fetchRedditCandidates, 'function');
 
@@ -144,93 +136,7 @@ async function runTests() {
   assert.strictEqual(statusCalled, 400);
   assert.ok(bodySent.error.includes('location'), 'Should require location when google_maps selected');
 
-  // 7. OSM IPv4 agent, Photon geocoder fallback, Overpass mirror fallback & clean error formatting
-  assert.strictEqual(ipv4HttpsAgent.options.family, 4, 'OSM httpsAgent must force IPv4 family: 4');
-  {
-    const getCalls = [];
-    const postCalls = [];
-    const osmResults = await withAxiosStubs(
-      {
-        get: async (url, config) => {
-          getCalls.push({ url, config });
-          assert.strictEqual(config?.httpsAgent?.options?.family, 4, 'OSM geocode must use IPv4 agent');
-          if (url === NOMINATIM_URL) {
-            throw makeDualStackAggregateError();
-          }
-          if (url === PHOTON_URL) {
-            return {
-              data: {
-                features: [{ geometry: { coordinates: [77.209, 28.6139] } }], // [lng, lat]
-              },
-            };
-          }
-          throw new Error(`Unexpected GET url: ${url}`);
-        },
-        post: async (url, data, config) => {
-          postCalls.push({ url, config });
-          assert.strictEqual(config?.httpsAgent?.options?.family, 4, 'OSM Overpass must use IPv4 agent');
-          if (url === OVERPASS_MIRRORS[0]) {
-            throw makeDualStackAggregateError();
-          }
-          if (url === OVERPASS_MIRRORS[1]) {
-            return {
-              data: {
-                elements: [
-                  {
-                    type: 'node',
-                    id: 101,
-                    lat: 28.614,
-                    lon: 77.21,
-                    tags: { name: 'Luxe Hair Studio', phone: '+91 98111 22334' },
-                  },
-                ],
-              },
-            };
-          }
-          throw new Error(`Unexpected POST url: ${url}`);
-        },
-      },
-      () => fetchOsmCandidates({ category: 'salon', fullLocation: 'New Delhi, India', country: 'India' })
-    );
-
-    assert.deepStrictEqual(
-      getCalls.map(c => c.url),
-      [NOMINATIM_URL, PHOTON_URL],
-      'OSM should fall back from Nominatim to Photon'
-    );
-    assert.deepStrictEqual(
-      postCalls.map(c => c.url),
-      [OVERPASS_MIRRORS[0], OVERPASS_MIRRORS[1]],
-      'OSM should fall back from primary Overpass mirror to secondary mirror'
-    );
-    assert.strictEqual(osmResults.length, 1);
-    assert.strictEqual(osmResults[0].place_id, 'osm:node/101');
-    assert.strictEqual(osmResults[0].source, 'openstreetmap');
-    assert.strictEqual(osmResults[0].lat, 28.614);
-    assert.strictEqual(osmResults[0].lng, 77.21);
-    assert.strictEqual(osmResults[0].intentSignal, 'Listed on OpenStreetMap without a website');
-
-    // All Overpass mirrors failing should throw a concise formatted error (no raw AggregateError dump)
-    await assert.rejects(
-      () =>
-        withAxiosStubs(
-          {
-            post: async () => {
-              throw makeDualStackAggregateError();
-            },
-          },
-          () => fetchOsmCandidates({ category: 'salon', lat: 28.6139, lng: 77.209 })
-        ),
-      (err) => {
-        assert.ok(err.message.includes('All Overpass API mirrors failed:'));
-        assert.ok(err.message.includes('ECONNREFUSED'));
-        assert.ok(err.message.includes('ENETUNREACH'));
-        return true;
-      }
-    );
-  }
-
-  // 8. Reddit IPv4 agent & fallback to old.reddit.com on 403 and network errors
+  // 7. Reddit IPv4 agent & fallback to old.reddit.com on 403 and network errors
   assert.strictEqual(redditIpv4Agent.options.family, 4, 'Reddit httpsAgent must force IPv4 family: 4');
   {
     const redditCalls = [];

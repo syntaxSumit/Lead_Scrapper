@@ -21,7 +21,6 @@ const SCORE_LABELS = [
 const SOURCE_OPTIONS = [
   { value: '', label: 'All Platforms' },
   { value: 'google_maps',   label: 'Google Maps' },
-  { value: 'openstreetmap', label: 'OpenStreetMap' },
   { value: 'web_social',    label: 'Web & Social' },
   { value: 'reddit',        label: 'Reddit Intent' },
 ];

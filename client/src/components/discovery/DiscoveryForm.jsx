@@ -72,7 +72,6 @@ const LEAD_COUNT_OPTIONS = [
 
 const PLATFORM_SOURCES = [
   { id: 'google_maps',   label: 'Google Maps',   hint: 'Official Places API' },
-  { id: 'openstreetmap', label: 'OpenStreetMap', hint: 'Free local directory' },
   { id: 'web_social',    label: 'Web & Social',  hint: 'IG / FB / Justdial / IndiaMART' },
   { id: 'reddit',        label: 'Reddit Intent', hint: 'Active website buyers' },
 ];
@@ -86,7 +85,7 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
     category: '',
     customCategory: '',
     onlyNeedWebsite: true,
-    sources: ['google_maps', 'openstreetmap', 'web_social', 'reddit'],
+    sources: ['google_maps', 'web_social', 'reddit'],
     lat: null,
     lng: null,
     useLocation: false,

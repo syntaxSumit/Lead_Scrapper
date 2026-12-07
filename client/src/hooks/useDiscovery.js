@@ -4,7 +4,6 @@ import { searchPlaces } from '../api/places';
 
 const SOURCE_SHORT = {
   google_maps: 'Maps',
-  openstreetmap: 'OSM',
   web_social: 'Web/Social',
   reddit: 'Reddit',
 };

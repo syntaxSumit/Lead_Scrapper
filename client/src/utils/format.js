@@ -68,7 +68,6 @@ export function gmailLink({ to = '', subject = '', body = '' }) {
 
 const SOURCE_META = {
   google_maps:   { label: 'Google Maps',   badge: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25' },
-  openstreetmap: { label: 'OpenStreetMap', badge: 'bg-teal-500/10 text-teal-300 border-teal-500/25' },
   web_social:    { label: 'Web / Social',  badge: 'bg-purple-500/10 text-purple-300 border-purple-500/25' },
   reddit:        { label: 'Reddit Intent', badge: 'bg-orange-500/10 text-orange-300 border-orange-500/30' },
 };

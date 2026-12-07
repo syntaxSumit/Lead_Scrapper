@@ -1,13 +1,12 @@
 const Lead = require('../models/Lead');
 const SeenPlace = require('../models/SeenPlace');
 const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
-const { fetchOsmCandidates } = require('./sources/osm.service');
 const { fetchWebSocialCandidates } = require('./sources/webSocial.service');
 const { fetchRedditCandidates } = require('./sources/reddit.service');
 const { detectWebsiteInfo } = require('./websiteDetect.service');
 const { computeLeadScore } = require('./scoring.service');
 
-const VALID_SOURCES = ['google_maps', 'openstreetmap', 'web_social', 'reddit'];
+const VALID_SOURCES = ['google_maps', 'web_social', 'reddit'];
 
 function normalizePhoneDigits(phone) {
   if (!phone) return '';
@@ -142,17 +141,6 @@ async function discoverLeads({
         category,
         limit: perSourceLimit,
         seenSet: new Set(seenIds),
-      }),
-    openstreetmap: () =>
-      fetchOsmCandidates({
-        query,
-        category,
-        fullLocation,
-        country: effectiveCountry,
-        lat,
-        lng,
-        radius: Math.min(radius || 15000, 30000),
-        limit: perSourceLimit,
       }),
     web_social: () =>
       fetchWebSocialCandidates({
