@@ -31,14 +31,14 @@ const expensiveLimiter = rateLimit({
   message: { error: 'Too many search/AI requests. Please wait a few minutes.' },
 });
 
-// HIGH-04: Strict limiter for auth endpoints — 5 req / 15 min
+// HIGH-04: Strict limiter for failed auth attempts — 5 failed req / 15 min
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many login attempts. Please wait 15 minutes.' },
-  skipSuccessfulRequests: false,
+  skipSuccessfulRequests: true,
 });
 
 // shortcut: in-process concurrency cap; upgrade to BullMQ+Redis if jobs need persistence across restarts

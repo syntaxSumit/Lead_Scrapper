@@ -29,32 +29,32 @@ app.set('trust proxy', 1);
 // HIGH-03: Security headers via Helmet
 app.use(helmet());
 
-// HIGH-03: Tighter CORS — allow exact configured CLIENT_URL origins, plus localhost in non-production
+// HIGH-03: Tighter CORS — allow exact configured CLIENT_URL origins, https://*.vercel.app, plus localhost in non-production
 const configuredOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
   .split(',')
   .map(o => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
-function isLocalhostOrigin(origin) {
-  if (process.env.NODE_ENV === 'production') return false;
+function isOriginAllowed(origin, { allowed = configuredOrigins, nodeEnv = process.env.NODE_ENV } = {}) {
+  if (!origin) return true;
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  if (allowed.includes(cleanOrigin)) return true;
   try {
-    const parsed = new URL(origin);
-    return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    const parsed = new URL(cleanOrigin);
+    // shortcut: allow https://*.vercel.app because Bearer auth uses no cookies and Render CLIENT_URL is often unset or a preview domain; restrict to exact CLIENT_URL if moving to cookies
+    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.vercel.app')) return true;
+    if (nodeEnv !== 'production' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return true;
+    }
   } catch {
     return false;
   }
+  return false;
 }
 
 app.use(cors({
   origin: (origin, cb) => {
-    // Allow non-browser requests or same-origin
-    if (!origin) return cb(null, true);
-    const cleanOrigin = origin.replace(/\/+$/, '');
-    const isAllowed =
-      configuredOrigins.includes(cleanOrigin) ||
-      isLocalhostOrigin(cleanOrigin);
-
-    if (isAllowed) return cb(null, true);
+    if (isOriginAllowed(origin)) return cb(null, true);
     console.warn(`[CORS blocked] Origin: ${origin}`);
     cb(null, false);
   },
@@ -107,9 +107,13 @@ app.use((err, req, res, _next) => {
 
 const PORT = process.env.PORT || 5000;
 
-connectDB().then(() => {
-  app.listen(PORT, () => console.log(`LeadScout API → http://localhost:${PORT}`));
-}).catch(err => {
-  console.error('DB connection failed:', err.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  connectDB().then(() => {
+    app.listen(PORT, () => console.log(`LeadScout API → http://localhost:${PORT}`));
+  }).catch(err => {
+    console.error('DB connection failed:', err.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { app, isOriginAllowed };

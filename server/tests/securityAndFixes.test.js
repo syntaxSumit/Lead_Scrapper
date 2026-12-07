@@ -11,6 +11,11 @@ const whatsappController = require('../src/controllers/whatsapp.controller');
 const Lead = require('../src/models/Lead');
 const scoringService = require('../src/services/scoring.service');
 
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  process.env.JWT_SECRET = 'test-secret-key-with-at-least-32-chars';
+}
+const { isOriginAllowed } = require('../src/index');
+
 function makeRes() {
   return {
     statusCode: 200,
@@ -205,6 +210,17 @@ async function runTests() {
       analysis: { overallScore: 'N/A' },
     });
     assert.strictEqual(Number.isFinite(result.leadScore), true, `Expected finite leadScore, got ${result.leadScore}`);
+  }
+
+  // 9. index.js CORS: allow configured origins, https://*.vercel.app, and localhost only outside production
+  {
+    const prodOpts = { allowed: ['https://app.example.com'], nodeEnv: 'production' };
+    assert.strictEqual(isOriginAllowed('https://app.example.com/', prodOpts), true);
+    assert.strictEqual(isOriginAllowed('https://leadscout-git-main.vercel.app', prodOpts), true);
+    assert.strictEqual(isOriginAllowed('http://leadscout.vercel.app', prodOpts), false);
+    assert.strictEqual(isOriginAllowed('https://evil.vercel.app.attacker.com', prodOpts), false);
+    assert.strictEqual(isOriginAllowed('http://localhost:5173', prodOpts), false);
+    assert.strictEqual(isOriginAllowed('http://localhost:5173', { allowed: [], nodeEnv: 'development' }), true);
   }
 
   console.log('ALL SECURITY AND FIXES TESTS PASSED');

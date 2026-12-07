@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
-import axios from 'axios';
 import Card from '../components/ui/Card.jsx';
 import Input from '../components/ui/Input.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -21,8 +20,7 @@ export default function Login() {
 
   // shortcut: warm up Render server early while user types credentials
   useEffect(() => {
-    const base = (api.defaults.baseURL || '/api').replace(/\/api\/?$/, '');
-    axios.get(`${base}/health`).catch(() => {});
+    api.get('/health').catch(() => {});
   }, []);
 
   if (token) return <Navigate to="/" replace />;
