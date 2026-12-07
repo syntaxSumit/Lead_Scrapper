@@ -126,7 +126,7 @@ async function discoverLeads({
   const seenIds = new Set(seenRecords.map(s => s.place_id));
   for (const el of existingLeads) seenIds.add(el.place_id);
 
-  const { effectiveCountry, fullLocation } = buildFullLocation(location, state, country);
+  const { fullLocation } = buildFullLocation(location, state);
   const perSourceLimit = Math.max(10, Math.ceil(targetLimit / activeSources.length) + 5);
 
   const sourceFetchers = {
@@ -134,7 +134,6 @@ async function discoverLeads({
       fetchGooglePlacesCandidates({
         query,
         fullLocation,
-        country: effectiveCountry,
         lat,
         lng,
         radius: radius || 50000,
@@ -147,7 +146,6 @@ async function discoverLeads({
         query,
         category,
         fullLocation,
-        country: effectiveCountry,
         limit: perSourceLimit,
       }),
     reddit: () =>
@@ -155,7 +153,6 @@ async function discoverLeads({
         query,
         category,
         fullLocation,
-        country: effectiveCountry,
         limit: perSourceLimit,
       }),
   };
@@ -256,7 +253,7 @@ async function discoverLeads({
         name: p.name,
         category: p.category || category || query,
         address: p.address,
-        country: p.country || effectiveCountry || undefined,
+        country: p.country || undefined,
         phone: p.phone,
         email: p.email,
         rating: p.rating,

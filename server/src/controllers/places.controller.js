@@ -23,14 +23,13 @@ async function search(req, res, next) {
 
     if (!category && !query && !selectedSources.includes('reddit'))
       return res.status(400).json({ error: 'query or category is required' });
-    if (needsLocation && !location && !state && !country && (lat == null || lng == null))
-      return res.status(400).json({ error: 'Please enter a location, select a country/state, or use GPS' });
+    if (needsLocation && !location && !state && (lat == null || lng == null))
+      return res.status(400).json({ error: 'Please enter a city/area, state/region, or GPS location' });
 
     const { leads, sourceStats, warnings } = await discoverLeads({
       query,
       location,
       state,
-      country,
       lat:    lat != null ? parseFloat(lat) : undefined,
       lng:    lng != null ? parseFloat(lng) : undefined,
       radius: radius ? parseInt(radius, 10) : undefined,
@@ -103,19 +102,17 @@ async function swarmStart(req, res, next) {
     const hasCoords = Number.isFinite(parsedLat) && Number.isFinite(parsedLng);
     const hasLocationText = Boolean(
       String(location || '').trim() ||
-      String(state || '').trim() ||
-      String(country || '').trim()
+      String(state || '').trim()
     );
 
     if (!hasLocationText && !hasCoords) {
-      return res.status(400).json({ error: 'Please enter a location, select a country/state, or use GPS' });
+      return res.status(400).json({ error: 'Please enter a city/area, state/region, or GPS location' });
     }
 
     const result = await startNicheSwarm({
       niches: cleanNiches,
       location,
       state,
-      country,
       lat: hasCoords ? parsedLat : undefined,
       lng: hasCoords ? parsedLng : undefined,
       radius: radius ? parseInt(radius, 10) : undefined,

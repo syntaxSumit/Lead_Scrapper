@@ -37,20 +37,26 @@ function toGoogleType(category) {
   return CATEGORY_TYPE_MAP[key] || 'establishment';
 }
 
-function buildFullLocation(location, state, country) {
-  const effectiveCountry = country || (state ? 'India' : '');
+function extractCountryFromAddress(address) {
+  if (!address || typeof address !== 'string') return undefined;
+  const parts = address.split(',').map(s => s.trim()).filter(Boolean);
+  if (parts.length < 2) return undefined;
+  const last = parts[parts.length - 1];
+  // Ignore pure postal codes or street tokens
+  if (!last || /^\d[\d\s-]*$/.test(last)) return undefined;
+  return last;
+}
+
+function buildFullLocation(location, state) {
   const locParts = [];
-  if (location) locParts.push(location.trim());
-  if (state && (!location || !location.toLowerCase().includes(state.toLowerCase()))) {
-    locParts.push(state.trim());
-  }
-  if (effectiveCountry) {
-    const joinedSoFar = locParts.join(', ').toLowerCase();
-    if (!joinedSoFar.includes(effectiveCountry.toLowerCase())) {
-      locParts.push(effectiveCountry.trim());
+  if (location && String(location).trim()) locParts.push(String(location).trim());
+  if (state && String(state).trim()) {
+    const cleanState = String(state).trim();
+    if (!location || !String(location).toLowerCase().includes(cleanState.toLowerCase())) {
+      locParts.push(cleanState);
     }
   }
-  return { effectiveCountry, fullLocation: locParts.join(', ') };
+  return { effectiveCountry: undefined, fullLocation: locParts.join(', ') };
 }
 
 async function fetchGooglePlacesCandidates({
@@ -157,7 +163,7 @@ async function fetchGooglePlacesCandidates({
         name: p.displayName?.text || 'Unknown',
         category: category || query,
         address: p.formattedAddress,
-        country: country || undefined,
+        country: extractCountryFromAddress(p.formattedAddress),
         phone: p.internationalPhoneNumber || p.nationalPhoneNumber,
         rating: p.rating,
         reviewCount: p.userRatingCount,

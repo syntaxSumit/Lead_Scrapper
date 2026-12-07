@@ -6,7 +6,6 @@ import Select from '../ui/Select.jsx';
 import Spinner from '../ui/Spinner.jsx';
 import { IconMapPin, IconSparkles, IconCheck, IconTrophy, IconFlame } from '../ui/Icons.jsx';
 import { startNicheSwarm, getNicheSwarmStatus } from '../../api/places.js';
-import { COUNTRIES, INDIAN_STATES } from './DiscoveryForm.jsx';
 
 const PRESET_NICHES = [
   'salon',
@@ -67,8 +66,6 @@ export default function SwarmLauncher({ onSwarmComplete }) {
   const [selectedNiches, setSelectedNiches] = useState([]);
   const [customNiches, setCustomNiches] = useState('');
   const [form, setForm] = useState({
-    country: 'India',
-    customCountry: '',
     state: '',
     location: '',
     lat: null,
@@ -91,8 +88,6 @@ export default function SwarmLauncher({ onSwarmComplete }) {
   }, [onSwarmComplete]);
 
   const set = k => e => setForm(p => ({ ...p, [k]: e.target.value }));
-  const effectiveCountry = form.country === 'other' ? form.customCountry.trim() : form.country;
-  const isIndia = form.country === 'India';
 
   const combinedNiches = useMemo(() => {
     const customList = customNiches
@@ -115,11 +110,6 @@ export default function SwarmLauncher({ onSwarmComplete }) {
     setSelectedNiches(prev =>
       prev.includes(niche) ? prev.filter(n => n !== niche) : [...prev, niche]
     );
-  }
-
-  function handleCountryChange(e) {
-    const next = e.target.value;
-    setForm(p => ({ ...p, country: next, state: '' }));
   }
 
   function useMyLocation() {
@@ -201,15 +191,14 @@ export default function SwarmLauncher({ onSwarmComplete }) {
     if (combinedNiches.length > MAX_NICHES) {
       return toast.error(`Select up to ${MAX_NICHES} niches per swarm`);
     }
-    if (!effectiveCountry && !form.state.trim() && !form.location.trim() && !form.lat) {
-      return toast.error('Please select a country, state/city, or use GPS');
+    if (!form.state.trim() && !form.location.trim() && !form.lat) {
+      return toast.error('Please enter a city/area, state/region, or use GPS');
     }
 
     setLaunching(true);
     try {
       const payload = {
         niches: combinedNiches,
-        country: form.useLocation ? undefined : (effectiveCountry || undefined),
         state: form.useLocation ? undefined : (form.state.trim() || undefined),
         location: form.useLocation ? undefined : (form.location.trim() || undefined),
         lat: form.lat ?? undefined,
@@ -303,50 +292,11 @@ export default function SwarmLauncher({ onSwarmComplete }) {
         </div>
 
         {/* Location Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          <div>
-            <Select
-              label="Country"
-              options={COUNTRIES}
-              value={form.country}
-              onChange={handleCountryChange}
-              disabled={form.useLocation || isRunning}
-            />
-            {form.country === 'other' && (
-              <Input
-                className="mt-2"
-                placeholder="Enter country (e.g. Spain, Japan)…"
-                value={form.customCountry}
-                onChange={set('customCountry')}
-                disabled={form.useLocation || isRunning}
-              />
-            )}
-          </div>
-
-          <div>
-            {isIndia ? (
-              <Select
-                label="State (India)"
-                options={INDIAN_STATES}
-                value={form.state}
-                onChange={set('state')}
-                disabled={form.useLocation || isRunning}
-              />
-            ) : (
-              <Input
-                label="State / Region (Optional)"
-                placeholder="e.g. California, London, Dubai"
-                value={form.state}
-                onChange={set('state')}
-                disabled={form.useLocation || isRunning}
-              />
-            )}
-          </div>
-
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <Input
-              label="City / Area (Optional)"
-              placeholder={isIndia ? 'e.g. Lajpat Nagar, Delhi' : 'e.g. Austin, Manchester, Marina'}
+              label="City / Area"
+              placeholder="e.g. Lajpat Nagar, Delhi or Austin, TX"
               value={form.location}
               onChange={set('location')}
               disabled={form.useLocation || isRunning}
@@ -374,6 +324,16 @@ export default function SwarmLauncher({ onSwarmComplete }) {
                 </span>
               )}
             </div>
+          </div>
+
+          <div>
+            <Input
+              label="State / Region (Optional)"
+              placeholder="e.g. Delhi, Maharashtra, Texas"
+              value={form.state}
+              onChange={set('state')}
+              disabled={form.useLocation || isRunning}
+            />
           </div>
         </div>
 

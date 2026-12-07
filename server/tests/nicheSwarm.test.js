@@ -239,7 +239,6 @@ async function testStartAndStatusSwarmFlow() {
         niches: ['salon', 'clinic'],
         location: 'Austin',
         state: 'Texas',
-        country: 'United States',
         perNicheLimit: 2,
         minReviews: 20,
         strictNoWebsite: true,
@@ -330,15 +329,15 @@ async function testControllerValidation() {
     assert.strictEqual(res.statusCode, 400, 'Empty niches array must return 400');
   }
 
-  // Missing location -> 400
+  // Missing location (and country-only) -> 400
   {
     const res = makeMockRes();
     await placesController.swarmStart(
-      { body: { niches: ['salon', 'clinic'] }, user: { _id: 'val-user' } },
+      { body: { niches: ['salon', 'clinic'], country: 'India' }, user: { _id: 'val-user' } },
       res,
       (err) => { throw err; }
     );
-    assert.strictEqual(res.statusCode, 400, 'Missing location must return 400');
+    assert.strictEqual(res.statusCode, 400, 'Country-only without city/state must return 400');
     assert.ok(res.body.error.toLowerCase().includes('location'));
   }
 }

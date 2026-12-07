@@ -306,11 +306,7 @@ async function executeNicheSwarm({
       if (el.place_id) seenSet.add(el.place_id);
     }
 
-    const { effectiveCountry, fullLocation } = buildFullLocation(
-      location,
-      stateRegion,
-      country
-    );
+    const { fullLocation } = buildFullLocation(location, stateRegion);
 
     const limitConcurrency = pLimit(WORKER_CONCURRENCY);
     const settled = await Promise.allSettled(
@@ -319,7 +315,6 @@ async function executeNicheSwarm({
           runWorkerForNiche({
             worker,
             fullLocation,
-            effectiveCountry,
             lat,
             lng,
             radius,
@@ -382,7 +377,7 @@ async function executeNicheSwarm({
           name: item.name,
           category: nicheLabel,
           address: item.address,
-          country: item.country || effectiveCountry || undefined,
+          country: item.country || undefined,
           phone: item.phone,
           email: item.email,
           rating: item.rating,
@@ -455,12 +450,11 @@ async function startNicheSwarm({
   const hasCoords = lat != null && lng != null;
   const hasLocationText = Boolean(
     String(location || '').trim() ||
-    String(stateRegion || '').trim() ||
-    String(country || '').trim()
+    String(stateRegion || '').trim()
   );
   if (!hasLocationText && !hasCoords) {
     throw createValidationError(
-      'Location, state, country, or coordinates are required',
+      'City/area, state/region, or coordinates are required',
       400
     );
   }

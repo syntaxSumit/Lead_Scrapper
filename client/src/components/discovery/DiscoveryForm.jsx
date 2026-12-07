@@ -8,52 +8,6 @@ import SwarmLauncher from './SwarmLauncher.jsx';
 import { IconGlobe, IconMapPin, IconSparkles, IconSave, IconFlame, IconSearch } from '../ui/Icons.jsx';
 import { saveSearch } from '../../api/places.js';
 
-export const COUNTRIES = [
-  { value: 'India', label: 'India' },
-  { value: 'United States', label: 'United States (USA)' },
-  { value: 'United Kingdom', label: 'United Kingdom (UK)' },
-  { value: 'United Arab Emirates', label: 'United Arab Emirates (UAE)' },
-  { value: 'Canada', label: 'Canada' },
-  { value: 'Australia', label: 'Australia' },
-  { value: 'Germany', label: 'Germany' },
-  { value: 'Singapore', label: 'Singapore' },
-  { value: 'Saudi Arabia', label: 'Saudi Arabia' },
-  { value: 'France', label: 'France' },
-  { value: 'Netherlands', label: 'Netherlands' },
-  { value: 'Ireland', label: 'Ireland' },
-  { value: 'New Zealand', label: 'New Zealand' },
-  { value: 'other', label: 'Other Country…' },
-];
-
-export const INDIAN_STATES = [
-  { value: '', label: 'All / Select State…' },
-  { value: 'Delhi', label: 'Delhi / NCR' },
-  { value: 'Maharashtra', label: 'Maharashtra' },
-  { value: 'Karnataka', label: 'Karnataka' },
-  { value: 'Haryana', label: 'Haryana' },
-  { value: 'Uttar Pradesh', label: 'Uttar Pradesh' },
-  { value: 'Gujarat', label: 'Gujarat' },
-  { value: 'Punjab', label: 'Punjab' },
-  { value: 'Rajasthan', label: 'Rajasthan' },
-  { value: 'Tamil Nadu', label: 'Tamil Nadu' },
-  { value: 'Telangana', label: 'Telangana' },
-  { value: 'West Bengal', label: 'West Bengal' },
-  { value: 'Kerala', label: 'Kerala' },
-  { value: 'Madhya Pradesh', label: 'Madhya Pradesh' },
-  { value: 'Bihar', label: 'Bihar' },
-  { value: 'Andhra Pradesh', label: 'Andhra Pradesh' },
-  { value: 'Goa', label: 'Goa' },
-  { value: 'Himachal Pradesh', label: 'Himachal Pradesh' },
-  { value: 'Uttarakhand', label: 'Uttarakhand' },
-  { value: 'Jharkhand', label: 'Jharkhand' },
-  { value: 'Chhattisgarh', label: 'Chhattisgarh' },
-  { value: 'Odisha', label: 'Odisha' },
-  { value: 'Assam', label: 'Assam' },
-  { value: 'Chandigarh', label: 'Chandigarh' },
-  { value: 'Jammu and Kashmir', label: 'Jammu & Kashmir' },
-  { value: 'Puducherry', label: 'Puducherry' },
-];
-
 const CATEGORIES = [
   'salon', 'clinic', 'hospital', 'dentist', 'restaurant', 'cafe', 'gym', 'spa',
   'hotel', 'school', 'coaching', 'pharmacy', 'bakery', 'electronics', 'lawyer',
@@ -80,8 +34,6 @@ const PLATFORM_SOURCES = [
 export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmComplete }) {
   const [mode, setMode] = useState('single');
   const [form, setForm] = useState({
-    country: 'India',
-    customCountry: '',
     state: '',
     location: '',
     category: '',
@@ -98,12 +50,6 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
   const [showSave, setShowSave]     = useState(false);
 
   const set = k => e => setForm(p => ({ ...p, [k]: e.target.value }));
-  const effectiveCountry = form.country === 'other' ? form.customCountry.trim() : form.country;
-
-  function handleCountryChange(e) {
-    const next = e.target.value;
-    setForm(p => ({ ...p, country: next, state: '' }));
-  }
 
   function useMyLocation() {
     if (!navigator.geolocation) return toast.error('Geolocation is not supported by your browser');
@@ -153,13 +99,12 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
     const onlyReddit = form.sources.length === 1 && form.sources[0] === 'reddit';
 
     if (!cat && !onlyReddit) return toast.error('Please select a business category');
-    if (!onlyReddit && !effectiveCountry && !form.state && !form.location && !form.lat) {
-      return toast.error('Please select a country, state/city, or use GPS');
+    if (!onlyReddit && !form.state.trim() && !form.location.trim() && !form.lat) {
+      return toast.error('Please enter a city/area, state/region, or use GPS');
     }
 
     onSearch({
       category: cat || undefined,
-      country:  form.useLocation ? undefined : (effectiveCountry || undefined),
       state:    form.useLocation ? undefined : (form.state.trim() || undefined),
       location: form.useLocation ? undefined : (form.location.trim() || undefined),
       lat:      form.lat || undefined,
@@ -177,7 +122,6 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
       await saveSearch({
         name: saveName.trim(),
         category: cat,
-        country: effectiveCountry,
         state: form.state,
         location: form.location,
         onlyNeedWebsite: form.onlyNeedWebsite,
@@ -190,8 +134,6 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
       toast.error('Could not save search');
     }
   }
-
-  const isIndia = form.country === 'India';
 
   return (
     <section aria-label="Lead Discovery" className="card-aesthetic rounded-2xl p-6 border border-emerald-500/15 shadow-lg relative overflow-hidden">
@@ -276,51 +218,12 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
           </div>
         </div>
 
-        {/* Row 1: Geography (Country, State/Region, City) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          <div>
-            <Select
-              label="Country"
-              options={COUNTRIES}
-              value={form.country}
-              onChange={handleCountryChange}
-              disabled={form.useLocation}
-            />
-            {form.country === 'other' && (
-              <Input
-                className="mt-2"
-                placeholder="Enter country (e.g. Spain, Japan)…"
-                value={form.customCountry}
-                onChange={set('customCountry')}
-                disabled={form.useLocation}
-              />
-            )}
-          </div>
-
-          <div>
-            {isIndia ? (
-              <Select
-                label="State (India)"
-                options={INDIAN_STATES}
-                value={form.state}
-                onChange={set('state')}
-                disabled={form.useLocation}
-              />
-            ) : (
-              <Input
-                label="State / Region (Optional)"
-                placeholder="e.g. California, London, Dubai"
-                value={form.state}
-                onChange={set('state')}
-                disabled={form.useLocation}
-              />
-            )}
-          </div>
-
+        {/* Row 1: Geography (City/Area + State/Region) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <Input
-              label="City / Area (Optional)"
-              placeholder={isIndia ? 'e.g. Lajpat Nagar, Delhi' : 'e.g. Austin, Manchester, Marina'}
+              label="City / Area"
+              placeholder="e.g. Lajpat Nagar, Delhi or Austin, TX"
               value={form.location}
               onChange={set('location')}
               disabled={form.useLocation}
@@ -347,6 +250,16 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
                 </span>
               )}
             </div>
+          </div>
+
+          <div>
+            <Input
+              label="State / Region (Optional)"
+              placeholder="e.g. Delhi, Maharashtra, California"
+              value={form.state}
+              onChange={set('state')}
+              disabled={form.useLocation}
+            />
           </div>
         </div>
 
