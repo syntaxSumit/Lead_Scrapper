@@ -1,9 +1,13 @@
+const https = require('https');
 const axios = require('axios');
 const cheerio = require('cheerio');
 const crypto = require('crypto');
 const { externalApiQueue } = require('../../middleware/rateLimit');
 
 const DDG_HTML_URL = 'https://html.duckduckgo.com/html/';
+const DDG_LITE_URL = 'https://lite.duckduckgo.com/lite/';
+const DDG_URLS = [DDG_HTML_URL, DDG_LITE_URL];
+const ipv4Agent = new https.Agent({ family: 4 });
 const PHONE_RE = /(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{3,5}\)?[\s-]?)?\d{3,5}[\s-]?\d{4,5}/g;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const DIRECTORY_OR_SOCIAL_RE = /instagram\.com|facebook\.com|fb\.com|justdial\.com|indiamart\.com|sulekha\.com|yelp\.com|yellowpages\.|linktr\.ee|wa\.me|linkedin\.com/i;
@@ -60,48 +64,138 @@ function detectSourceLabel(url) {
   return 'Public web listing';
 }
 
-async function runDdgQuery(searchQuery) {
-  const res = await externalApiQueue(() =>
-    axios.post(
-      DDG_HTML_URL,
-      new URLSearchParams({ q: searchQuery, kl: 'wt-wt' }).toString(),
-      {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-        timeout: 12000,
-        validateStatus: () => true,
-      }
-    )
-  );
+/**
+ * Unwrap AggregateError / AxiosError into a concise single-line message.
+ */
+function formatRequestError(err) {
+  if (!err) return 'Unknown request error';
+  const nested = Array.isArray(err.errors)
+    ? err.errors
+    : Array.isArray(err.cause?.errors)
+      ? err.cause.errors
+      : null;
 
-  if (res.status !== 200 || typeof res.data !== 'string') {
-    return [];
+  if (nested && nested.length > 0) {
+    const parts = [];
+    for (const sub of nested) {
+      const code = sub?.code && (!sub?.message || !sub.message.includes(sub.code)) ? `${sub.code}: ` : '';
+      const msg = `${code}${sub?.message || sub?.code || String(sub)}`.trim();
+      if (msg && !parts.includes(msg)) parts.push(msg);
+    }
+    if (parts.length > 0) return parts.join('; ');
   }
 
-  // Respect anti-bot / challenge gates — never attempt to bypass
-  if (/anomaly-modal|botnet|captcha/i.test(res.data)) {
-    console.warn('[webSocial] Search engine returned challenge page, skipping gracefully');
-    return [];
+  if (err.response?.status) {
+    return `HTTP ${err.response.status}${err.message ? ` (${err.message})` : ''}`;
   }
 
-  const $ = cheerio.load(res.data);
+  const code = err.code && (!err.message || !err.message.includes(err.code)) ? `${err.code}: ` : '';
+  return `${code}${err.message || 'Request failed'}`;
+}
+
+function parseDdgHtml(html) {
+  const $ = cheerio.load(html);
   const items = [];
 
   $('.result').each((_, el) => {
-    const a = $(el).find('a.result__a').first();
-    const rawHref = a.attr('href');
-    const url = decodeDdgHref(rawHref);
+    const a = $(el).find('a.result__a, a.result-link').first();
+    const url = decodeDdgHref(a.attr('href'));
     const rawTitle = a.text().trim();
-    const snippet = $(el).find('.result__snippet').text().trim();
+    const snippet = $(el).find('.result__snippet, .result-snippet').text().trim();
 
     if (!url || !rawTitle) return;
     items.push({ url, rawTitle, snippet });
   });
 
+  if (items.length > 0) return items;
+
+  // DuckDuckGo Lite layout: <a class="result-link"> with snippet in same or next <tr>
+  const liteLinks = $('a.result-link');
+  if (liteLinks.length > 0) {
+    liteLinks.each((_, el) => {
+      const a = $(el);
+      const url = decodeDdgHref(a.attr('href'));
+      const rawTitle = a.text().trim();
+      if (!url || !rawTitle || /duckduckgo\.com/i.test(url)) return;
+
+      const row = a.closest('tr');
+      const nextRow = row.next('tr');
+      const snippet =
+        row.find('.result-snippet').text().trim() ||
+        (nextRow.hasClass('result-snippet') ? nextRow.text().trim() : '') ||
+        nextRow.find('.result-snippet').text().trim() ||
+        a.parent().find('.result-snippet').text().trim();
+      items.push({ url, rawTitle, snippet });
+    });
+    return items;
+  }
+
+  // Fallback for Lite table links without .result-link class
+  $('table a[href]').each((_, el) => {
+    const a = $(el);
+    const url = decodeDdgHref(a.attr('href'));
+    const rawTitle = a.text().trim();
+    if (!url || !rawTitle) return;
+    if (!/^https?:\/\//i.test(url) || /duckduckgo\.com/i.test(url)) return;
+
+    const row = a.closest('tr');
+    const nextRow = row.next('tr');
+    const nextSnippet = nextRow.find('.result-snippet').text().trim();
+    const snippet =
+      row.find('.result-snippet').text().trim() ||
+      nextSnippet ||
+      (nextRow.find('a[href]').length === 0 ? nextRow.text().trim() : '');
+    items.push({ url, rawTitle, snippet });
+  });
+
   return items;
+}
+
+async function runDdgQuery(searchQuery) {
+  const body = new URLSearchParams({ q: searchQuery, kl: 'wt-wt' }).toString();
+  let lastErr = null;
+
+  for (let i = 0; i < DDG_URLS.length; i++) {
+    const endpoint = DDG_URLS[i];
+    const hasFallback = i < DDG_URLS.length - 1;
+    let res;
+    try {
+      res = await externalApiQueue(() =>
+        axios.post(endpoint, body, {
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          httpsAgent: ipv4Agent,
+          timeout: 12000,
+          validateStatus: () => true,
+        })
+      );
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[webSocial] ${endpoint} failed:`, formatRequestError(err));
+      continue;
+    }
+
+    if (res.status !== 200 || typeof res.data !== 'string') {
+      console.warn(`[webSocial] ${endpoint} returned HTTP ${res.status}${hasFallback ? ', trying fallback' : ''}`);
+      continue;
+    }
+
+    // Respect anti-bot / challenge gates — never attempt to bypass
+    if (/anomaly-modal|botnet|captcha/i.test(res.data)) {
+      console.warn('[webSocial] Search engine returned challenge page, skipping gracefully');
+      return [];
+    }
+
+    return parseDdgHtml(res.data);
+  }
+
+  if (lastErr) {
+    throw new Error(formatRequestError(lastErr));
+  }
+  return [];
 }
 
 async function fetchWebSocialCandidates({ category, query, fullLocation, country, limit = 20 }) {
@@ -123,7 +217,7 @@ async function fetchWebSocialCandidates({ category, query, fullLocation, country
     try {
       results = await runDdgQuery(q);
     } catch (err) {
-      console.warn('[webSocial] Query failed:', err.message);
+      console.warn('[webSocial] Query failed:', formatRequestError(err));
       continue;
     }
 
@@ -161,4 +255,12 @@ async function fetchWebSocialCandidates({ category, query, fullLocation, country
   return candidates;
 }
 
-module.exports = { fetchWebSocialCandidates };
+module.exports = {
+  fetchWebSocialCandidates,
+  DDG_HTML_URL,
+  DDG_LITE_URL,
+  DDG_URLS,
+  parseDdgHtml,
+  formatRequestError,
+  ipv4Agent,
+};
