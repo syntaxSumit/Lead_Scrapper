@@ -1,15 +1,31 @@
-const { searchPlaces } = require('../services/places.service');
+const { discoverLeads } = require('../services/discovery.service');
 const SavedSearch = require('../models/SavedSearch');
 
 async function search(req, res, next) {
   try {
-    const { query, location, state, country, lat, lng, radius, category, limit = 20, onlyNeedWebsite = true } = req.body;
-    if (!category && !query)
+    const {
+      query,
+      location,
+      state,
+      country,
+      lat,
+      lng,
+      radius,
+      category,
+      limit = 20,
+      onlyNeedWebsite = true,
+      sources,
+    } = req.body;
+
+    const selectedSources = Array.isArray(sources) && sources.length > 0 ? sources : ['google_maps'];
+    const needsLocation = selectedSources.some(s => s !== 'reddit');
+
+    if (!category && !query && !selectedSources.includes('reddit'))
       return res.status(400).json({ error: 'query or category is required' });
-    if (!location && !state && !country && (lat == null || lng == null))
+    if (needsLocation && !location && !state && !country && (lat == null || lng == null))
       return res.status(400).json({ error: 'Please enter a location, select a country/state, or use GPS' });
 
-    const leads = await searchPlaces({
+    const { leads, sourceStats, warnings } = await discoverLeads({
       query,
       location,
       state,
@@ -20,19 +36,20 @@ async function search(req, res, next) {
       category,
       limit:  parseInt(limit, 10) || 20,
       onlyNeedWebsite: onlyNeedWebsite !== false,
+      sources: selectedSources,
       userId: req.user._id,
     });
 
-    res.json({ count: leads.length, leads });
+    res.json({ count: leads.length, leads, sourceStats, warnings });
   } catch (e) { next(e); }
 }
 
 async function saveSearch(req, res, next) {
   try {
-    const { name, query, location, state, country, radius, limit, category, onlyNeedWebsite, filters } = req.body;
+    const { name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, filters } = req.body;
     if (!name) return res.status(400).json({ error: 'Search name is required' });
     const doc = await SavedSearch.create({
-      name, query, location, state, country, radius, limit, category, onlyNeedWebsite, filters,
+      name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, filters,
       userId: req.user._id,
     });
     res.status(201).json(doc);

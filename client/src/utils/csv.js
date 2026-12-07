@@ -12,8 +12,8 @@ function sanitizeCell(value) {
 /** Convert leads array to CSV and trigger download */
 export function exportCSV(leads) {
   const cols = [
-    'name', 'category', 'address', 'phone', 'rating', 'reviewCount',
-    'websiteStatus', 'websiteUrl', 'leadScore', 'scoreLabel', 'pipelineStatus', 'mapsUrl',
+    'name', 'source', 'category', 'address', 'phone', 'email', 'rating', 'reviewCount',
+    'websiteStatus', 'websiteUrl', 'leadScore', 'scoreLabel', 'pipelineStatus', 'intentSignal', 'sourceUrl', 'mapsUrl',
   ];
   const header = cols.join(',');
   const rows = leads.map(l =>

@@ -96,6 +96,14 @@ const leadSchema = new mongoose.Schema({
   lng:         Number,
   openingHours: [String],
   searchQuery: String,
+  source: {
+    type: String,
+    enum: ['google_maps', 'openstreetmap', 'web_social', 'reddit'],
+    default: 'google_maps',
+    index: true,
+  },
+  sourceUrl:    String,
+  intentSignal: String,
   userId:      { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
 }, { timestamps: true });
 

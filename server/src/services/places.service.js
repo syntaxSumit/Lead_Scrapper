@@ -37,6 +37,148 @@ function toGoogleType(category) {
   return CATEGORY_TYPE_MAP[key] || 'establishment';
 }
 
+function buildFullLocation(location, state, country) {
+  const effectiveCountry = country || (state ? 'India' : '');
+  const locParts = [];
+  if (location) locParts.push(location.trim());
+  if (state && (!location || !location.toLowerCase().includes(state.toLowerCase()))) {
+    locParts.push(state.trim());
+  }
+  if (effectiveCountry) {
+    const joinedSoFar = locParts.join(', ').toLowerCase();
+    if (!joinedSoFar.includes(effectiveCountry.toLowerCase())) {
+      locParts.push(effectiveCountry.trim());
+    }
+  }
+  return { effectiveCountry, fullLocation: locParts.join(', ') };
+}
+
+async function fetchGooglePlacesCandidates({
+  query,
+  fullLocation,
+  country,
+  lat,
+  lng,
+  radius = 50000,
+  category,
+  limit = 20,
+  seenSet = new Set(),
+}) {
+  if (!process.env.GOOGLE_PLACES_API_KEY) {
+    throw new Error('GOOGLE_PLACES_API_KEY is not configured');
+  }
+
+  const targetLimit = Math.max(1, Math.min(parseInt(limit, 10) || 20, 60));
+  const headers = {
+    'X-Goog-Api-Key': process.env.GOOGLE_PLACES_API_KEY,
+    'Content-Type': 'application/json',
+  };
+
+  const BASE_FIELDS = [
+    'places.id',
+    'places.displayName',
+    'places.formattedAddress',
+    'places.internationalPhoneNumber',
+    'places.nationalPhoneNumber',
+    'places.rating',
+    'places.userRatingCount',
+    'places.websiteUri',
+    'places.location',
+    'places.googleMapsUri',
+    'places.types',
+    'places.regularOpeningHours',
+  ];
+
+  const isNearby = lat != null && lng != null;
+  const candidates = [];
+  let pageToken = null;
+  let iteration = 0;
+  const maxIterations = 5;
+
+  do {
+    iteration++;
+    const googleType = toGoogleType(category);
+    const useNearby = isNearby && targetLimit <= 20 && googleType && googleType !== 'establishment' && iteration === 1;
+
+    const endpoint = useNearby
+      ? `${PLACES_BASE}/places:searchNearby`
+      : `${PLACES_BASE}/places:searchText`;
+
+    const body = useNearby
+      ? {
+          locationRestriction: {
+            circle: { center: { latitude: lat, longitude: lng }, radius: parseFloat(radius || 50000) },
+          },
+          includedTypes: [googleType],
+          maxResultCount: 20,
+        }
+      : isNearby
+      ? {
+          textQuery: category || query,
+          locationBias: {
+            circle: { center: { latitude: lat, longitude: lng }, radius: parseFloat(radius || 50000) },
+          },
+          maxResultCount: 20,
+          ...(pageToken ? { pageToken } : {}),
+        }
+      : {
+          textQuery: fullLocation ? `${category || query} in ${fullLocation}` : (category || query),
+          maxResultCount: 20,
+          ...(pageToken ? { pageToken } : {}),
+        };
+
+    const fieldMask = useNearby
+      ? BASE_FIELDS.join(',')
+      : [...BASE_FIELDS, 'nextPageToken'].join(',');
+
+    let res;
+    try {
+      res = await externalApiQueue(() =>
+        axios.post(endpoint, body, {
+          headers: { ...headers, 'X-Goog-FieldMask': fieldMask },
+          timeout: 15000,
+        })
+      );
+    } catch (apiErr) {
+      const details = apiErr.response?.data?.error?.details;
+      const detailMsg = details?.[0]?.fieldViolations?.[0]?.description || apiErr.response?.data?.error?.message || apiErr.message;
+      console.error('[places API error]:', detailMsg);
+      throw new Error(`Google Places search failed: ${detailMsg}`);
+    }
+
+    const data = res.data;
+    const rawPlaces = data.places || [];
+
+    for (const p of rawPlaces) {
+      if (seenSet.has(p.id)) continue;
+      seenSet.add(p.id);
+      candidates.push({
+        place_id: p.id,
+        name: p.displayName?.text || 'Unknown',
+        category: category || query,
+        address: p.formattedAddress,
+        country: country || undefined,
+        phone: p.internationalPhoneNumber || p.nationalPhoneNumber,
+        rating: p.rating,
+        reviewCount: p.userRatingCount,
+        mapsUrl: p.googleMapsUri,
+        websiteUrl: p.websiteUri || null,
+        lat: p.location?.latitude,
+        lng: p.location?.longitude,
+        openingHours: p.regularOpeningHours?.weekdayDescriptions || [],
+        source: 'google_maps',
+        sourceUrl: p.googleMapsUri,
+      });
+    }
+
+    pageToken = data.nextPageToken || null;
+    if (candidates.length >= targetLimit * 2) break;
+    if (pageToken) await new Promise(r => setTimeout(r, 1500));
+  } while (pageToken && iteration < maxIterations);
+
+  return candidates;
+}
+
 async function searchPlaces({
   query,
   location,
@@ -286,4 +428,4 @@ async function searchPlaces({
     .lean();
 }
 
-module.exports = { searchPlaces };
+module.exports = { searchPlaces, fetchGooglePlacesCandidates, buildFullLocation };

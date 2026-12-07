@@ -84,11 +84,19 @@ async function generateOutreach({ lead, language = 'english' }) {
 
   const ratingText = lead.rating
     ? `${lead.rating}-star rating (${lead.reviewCount ? `${lead.reviewCount} reviews` : 'great reviews'})`
-    : 'great rating';
+    : 'great business profile';
+
+  const introLine = lead.source === 'reddit'
+    ? `Saw your post on Reddit about needing web help!`
+    : lead.rating
+      ? `Congrats on your amazing ${ratingText} on Google! ✨`
+      : `Came across ${lead.name || categoryInfo.nicheLabel} online and loved what you're building!`;
 
   let observation = '';
-  if (websiteStatus === 'BROKEN') {
-    observation = `We noticed your website link on Google is showing an error and not opening. We want to fix and rebuild it for you!`;
+  if (lead.source === 'reddit' && lead.intentSignal) {
+    observation = `We read your requirement ("${lead.intentSignal.slice(0, 110)}...") and would love to build a clean, fast site for you.`;
+  } else if (websiteStatus === 'BROKEN') {
+    observation = `We noticed your website link is showing an error and not opening. We want to fix and rebuild it for you!`;
   } else if (websiteStatus === 'SOCIAL_ONLY') {
     observation = `We noticed you only have a social media link instead of an official website to show your ${categoryInfo.offerings}. We want to make one for you!`;
   } else {
@@ -104,6 +112,7 @@ Create a short, catchy, high-conversion cold message for this business following
 
 BUSINESS DETAILS:
 - Brand Name: ${lead.name}
+- Source: ${lead.source || 'google_maps'}
 - Category: ${categoryInfo.type}
 - Specific Offerings: ${categoryInfo.offerings}
 - Rating Info: ${ratingText}
@@ -112,7 +121,7 @@ BUSINESS DETAILS:
 MANDATORY WHATSAPP COLD MESSAGE FORMAT:
 ${brandGreeting}I'm from ${agencyUrl}
 
-Congrats on your amazing ${ratingText} on Google! ✨
+${introLine}
 
 ${observation}
 
@@ -155,6 +164,7 @@ CRITICAL RULES:
     categoryInfo,
     websiteStatus,
     ratingText,
+    introLine,
     observation,
     brandGreeting,
     brandTarget,
@@ -169,6 +179,7 @@ function getFallbackOutreach({
   categoryInfo,
   websiteStatus,
   ratingText,
+  introLine,
   observation,
   brandGreeting,
   brandTarget,
@@ -178,10 +189,11 @@ function getFallbackOutreach({
 }) {
   const greeting = brandGreeting || (lead.name ? `Hello ${lead.name}! ` : `Hello! `);
   const target = brandTarget || (lead.name ? lead.name : categoryInfo.nicheLabel);
+  const intro = introLine || `Congrats on your amazing ${ratingText} on Google! ✨`;
 
   const whatsapp = `${greeting}I'm from ${agencyUrl}
 
-Congrats on your amazing ${ratingText} on Google! ✨
+${intro}
 
 ${observation}
 
@@ -195,7 +207,7 @@ Can I send you 2 free sample designs for ${target}?`;
   const emailSubject = `2 free sample website designs for ${lead.name || 'your business'} - ${agency}`;
   const emailBody = `Hi team ${lead.name || 'there'},
 
-Congrats on your amazing ${ratingText} on Google! ✨
+${intro}
 
 ${observation}
 

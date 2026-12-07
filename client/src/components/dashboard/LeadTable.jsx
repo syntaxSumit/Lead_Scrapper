@@ -14,7 +14,7 @@ import {
   IconTarget,
   IconExternalLink,
 } from '../ui/Icons.jsx';
-import { scoreBg, statusBg, waLink } from '../../utils/format.js';
+import { scoreBg, statusBg, waLink, sourceMeta } from '../../utils/format.js';
 import { exportCSV } from '../../utils/csv.js';
 import { analyzeLead } from '../../api/analyze.js';
 import toast from 'react-hot-toast';
@@ -235,13 +235,25 @@ export default function LeadTable({
                   />
                 </td>
 
-                <td className="px-3.5 py-3.5 min-w-[210px]">
-                  <div className="font-semibold text-slate-100 truncate max-w-[240px] group-hover:text-emerald-300 transition-colors">
-                    {lead.name}
+                <td className="px-3.5 py-3.5 min-w-[220px]">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-100 truncate max-w-[210px] group-hover:text-emerald-300 transition-colors">
+                      {lead.name}
+                    </span>
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate max-w-[240px] capitalize">
-                    {[lead.category, lead.country].filter(Boolean).join(' • ') || 'Local Business'}
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                    <Badge className={`${sourceMeta(lead.source).badge} !text-[10px] !px-1.5 !py-0`}>
+                      {sourceMeta(lead.source).label}
+                    </Badge>
+                    <span className="text-[11px] text-slate-400 truncate max-w-[180px] capitalize">
+                      {[lead.category, lead.country].filter(Boolean).join(' • ') || 'Local Business'}
+                    </span>
                   </div>
+                  {lead.intentSignal && (
+                    <div className="text-[11px] text-amber-300/85 truncate max-w-[260px] mt-1" title={lead.intentSignal}>
+                      {lead.intentSignal}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1">
                     {lead.phone && (
                       <a
@@ -356,6 +368,7 @@ export default function LeadTable({
                     )}
                     <a
                       href={
+                        lead.sourceUrl ||
                         lead.mapsUrl ||
                         (lead.lat && lead.lng
                           ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lng}`
@@ -366,10 +379,12 @@ export default function LeadTable({
                       target="_blank"
                       rel="noreferrer"
                       className="p-2 rounded-xl border border-emerald-500/15 hover:border-emerald-400/40 hover:bg-emerald-500/10 text-slate-300 hover:text-emerald-300 transition-all inline-flex items-center justify-center"
-                      title="View on Google Maps"
-                      aria-label={`Google Maps for ${lead.name}`}
+                      title={`View on ${sourceMeta(lead.source).label}`}
+                      aria-label={`Open ${lead.name} on ${sourceMeta(lead.source).label}`}
                     >
-                      <IconMapPin className="w-3.5 h-3.5" />
+                      {lead.source && lead.source !== 'google_maps'
+                        ? <IconExternalLink className="w-3.5 h-3.5" />
+                        : <IconMapPin className="w-3.5 h-3.5" />}
                     </a>
                   </div>
                 </td>

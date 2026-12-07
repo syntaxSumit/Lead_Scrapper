@@ -18,23 +18,32 @@ const SCORE_LABELS = [
   { value: 'COLD', label: 'Cold' },
 ];
 
+const SOURCE_OPTIONS = [
+  { value: '', label: 'All Platforms' },
+  { value: 'google_maps',   label: 'Google Maps' },
+  { value: 'openstreetmap', label: 'OpenStreetMap' },
+  { value: 'web_social',    label: 'Web & Social' },
+  { value: 'reddit',        label: 'Reddit Intent' },
+];
+
 const PIPELINE = [
   { value: '', label: 'All Stages' },
   ...['NEW', 'CONTACTED', 'REPLIED', 'MEETING', 'WON', 'LOST'].map(v => ({ value: v, label: v })),
 ];
 
 const QUICK_CHIPS = [
-  { label: 'All',        match: f => !f.scoreLabel && !f.websiteStatus && !f.pipelineStatus && !f.hasEmail, apply: { scoreLabel: '', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
-  { label: 'Hot Leads',  match: f => f.scoreLabel === 'HOT',         apply: { scoreLabel: 'HOT', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
-  { label: 'No Website', match: f => f.websiteStatus === 'NO_WEBSITE', apply: { websiteStatus: 'NO_WEBSITE', scoreLabel: '', pipelineStatus: '', hasEmail: false } },
-  { label: 'Has Email',  match: f => f.hasEmail,                      apply: { hasEmail: true, websiteStatus: '', scoreLabel: '', pipelineStatus: '' } },
-  { label: 'New Only',   match: f => f.pipelineStatus === 'NEW',      apply: { pipelineStatus: 'NEW', websiteStatus: '', scoreLabel: '', hasEmail: false } },
+  { label: 'All',           match: f => !f.source && !f.scoreLabel && !f.websiteStatus && !f.pipelineStatus && !f.hasEmail, apply: { source: '', scoreLabel: '', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'Hot Leads',     match: f => f.scoreLabel === 'HOT',         apply: { scoreLabel: 'HOT', websiteStatus: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'No Website',    match: f => f.websiteStatus === 'NO_WEBSITE', apply: { websiteStatus: 'NO_WEBSITE', scoreLabel: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'Reddit Intent', match: f => f.source === 'reddit',          apply: { source: 'reddit', websiteStatus: '', scoreLabel: '', pipelineStatus: '', hasEmail: false } },
+  { label: 'Has Email',     match: f => f.hasEmail,                      apply: { hasEmail: true, websiteStatus: '', scoreLabel: '', pipelineStatus: '' } },
+  { label: 'New Only',      match: f => f.pipelineStatus === 'NEW',      apply: { pipelineStatus: 'NEW', websiteStatus: '', scoreLabel: '', hasEmail: false } },
 ];
 
 export default function LeadFilters({ filters, onChange, onReset, totalCount, filteredCount }) {
   const set = k => e => onChange({ ...filters, [k]: e.target.value });
   const hasActive = Boolean(
-    filters.search || filters.websiteStatus || filters.scoreLabel || filters.pipelineStatus || filters.hasEmail
+    filters.search || filters.source || filters.websiteStatus || filters.scoreLabel || filters.pipelineStatus || filters.hasEmail
   );
 
   return (
@@ -74,7 +83,7 @@ export default function LeadFilters({ filters, onChange, onReset, totalCount, fi
       </div>
 
       {/* Bottom row: Instant live inputs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
         <div className="relative">
           <IconSearch className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
@@ -85,8 +94,9 @@ export default function LeadFilters({ filters, onChange, onReset, totalCount, fi
             aria-label="Search leads"
           />
         </div>
-        <Select options={WEBSITE_STATUSES} value={filters.websiteStatus} onChange={set('websiteStatus')} className="!py-2 text-xs" aria-label="Filter by website status" />
-        <Select options={SCORE_LABELS}     value={filters.scoreLabel}    onChange={set('scoreLabel')}    className="!py-2 text-xs" aria-label="Filter by score" />
+        <Select options={SOURCE_OPTIONS}   value={filters.source || ''}  onChange={set('source')}         className="!py-2 text-xs" aria-label="Filter by platform" />
+        <Select options={WEBSITE_STATUSES} value={filters.websiteStatus} onChange={set('websiteStatus')}  className="!py-2 text-xs" aria-label="Filter by website status" />
+        <Select options={SCORE_LABELS}     value={filters.scoreLabel}    onChange={set('scoreLabel')}     className="!py-2 text-xs" aria-label="Filter by score" />
         <Select options={PIPELINE}         value={filters.pipelineStatus} onChange={set('pipelineStatus')} className="!py-2 text-xs" aria-label="Filter by pipeline stage" />
       </div>
     </div>

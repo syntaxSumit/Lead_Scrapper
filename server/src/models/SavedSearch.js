@@ -10,6 +10,7 @@ const savedSearchSchema = new mongoose.Schema({
   limit:    Number,
   category: String,
   onlyNeedWebsite: Boolean,
+  sources:  [String],
   filters:  Object,
   userId:   { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
 }, { timestamps: true });

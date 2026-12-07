@@ -17,6 +17,10 @@ function computeLeadScore(lead) {
   }
 
   if (lead.phone) score += weights.hasPhone;
+  if (lead.email) score += weights.hasEmail ?? 0;
+  if (lead.source === 'reddit' || lead.intentSignal) {
+    score += weights.intentBonus ?? 0;
+  }
 
   // Category bonus (first match wins)
   const catLower = (lead.category ?? '').toLowerCase();

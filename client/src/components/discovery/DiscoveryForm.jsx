@@ -70,6 +70,13 @@ const LEAD_COUNT_OPTIONS = [
   { value: '60', label: '60 leads (Max)' },
 ];
 
+const PLATFORM_SOURCES = [
+  { id: 'google_maps',   label: 'Google Maps',   hint: 'Official Places API' },
+  { id: 'openstreetmap', label: 'OpenStreetMap', hint: 'Free local directory' },
+  { id: 'web_social',    label: 'Web & Social',  hint: 'IG / FB / Justdial / IndiaMART' },
+  { id: 'reddit',        label: 'Reddit Intent', hint: 'Active website buyers' },
+];
+
 export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
   const [form, setForm] = useState({
     country: 'India',
@@ -79,6 +86,7 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
     category: '',
     customCategory: '',
     onlyNeedWebsite: true,
+    sources: ['google_maps', 'openstreetmap', 'web_social', 'reddit'],
     lat: null,
     lng: null,
     useLocation: false,
@@ -124,22 +132,39 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
     );
   }
 
+  function toggleSource(id) {
+    setForm(p => {
+      const exists = p.sources.includes(id);
+      if (exists && p.sources.length === 1) {
+        toast.error('Select at least one platform');
+        return p;
+      }
+      return {
+        ...p,
+        sources: exists ? p.sources.filter(s => s !== id) : [...p.sources, id],
+      };
+    });
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     const cat = form.category === 'other' ? form.customCategory.trim() : form.category;
-    if (!cat) return toast.error('Please select a business category');
-    if (!effectiveCountry && !form.state && !form.location && !form.lat) {
+    const onlyReddit = form.sources.length === 1 && form.sources[0] === 'reddit';
+
+    if (!cat && !onlyReddit) return toast.error('Please select a business category');
+    if (!onlyReddit && !effectiveCountry && !form.state && !form.location && !form.lat) {
       return toast.error('Please select a country, state/city, or use GPS');
     }
 
     onSearch({
-      category: cat,
+      category: cat || undefined,
       country:  form.useLocation ? undefined : (effectiveCountry || undefined),
       state:    form.useLocation ? undefined : (form.state.trim() || undefined),
       location: form.useLocation ? undefined : (form.location.trim() || undefined),
       lat:      form.lat || undefined,
       lng:      form.lng || undefined,
       onlyNeedWebsite: form.onlyNeedWebsite,
+      sources:  form.sources,
       limit:    parseInt(form.limit, 10) || 20,
     });
   }
@@ -155,6 +180,7 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
         state: form.state,
         location: form.location,
         onlyNeedWebsite: form.onlyNeedWebsite,
+        sources: form.sources,
         limit: parseInt(form.limit, 10) || 20,
       });
       toast.success('Search saved!');
@@ -184,7 +210,7 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-emerald-300/80 font-mono px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 hidden sm:inline">
-            Worldwide Places API
+            Multi-Platform Discovery
           </span>
           {onCollapse && (
             <Button type="button" size="sm" variant="ghost" onClick={onCollapse} className="text-xs text-slate-400 hover:text-slate-200">
@@ -195,6 +221,34 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Platform Selector */}
+        <div>
+          <span className="text-xs font-medium text-slate-400 block mb-2">
+            Platforms to Scrape
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {PLATFORM_SOURCES.map(src => {
+              const active = form.sources.includes(src.id);
+              return (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => toggleSource(src.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-all flex items-center gap-2 ${
+                    active
+                      ? 'bg-[#1a4335] text-emerald-200 border-emerald-500/50 shadow-sm'
+                      : 'bg-[#0b1c15] text-slate-400 border-emerald-500/15 hover:text-slate-200 hover:border-emerald-500/30'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full ${active ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                  <span>{src.label}</span>
+                  <span className="text-[10px] text-slate-400 hidden sm:inline">({src.hint})</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Row 1: Geography (Country, State/Region, City) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           <div>

@@ -5,7 +5,7 @@ import ScoreGauge from './ScoreGauge.jsx';
 import ChecklistCard from './ChecklistCard.jsx';
 import PitchPlaybook from './PitchPlaybook.jsx';
 import { IconMapPin, IconFileText, IconSparkles, IconExternalLink } from '../ui/Icons.jsx';
-import { scoreBg, statusBg } from '../../utils/format.js';
+import { scoreBg, statusBg, sourceMeta } from '../../utils/format.js';
 
 export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate }) {
   if (!lead) return null;
@@ -21,8 +21,11 @@ export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate
       {/* Header card */}
       <Card className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
             <h2 className="text-lg font-bold text-slate-100">{lead.name}</h2>
+            <Badge className={sourceMeta(lead.source).badge}>
+              {sourceMeta(lead.source).label}
+            </Badge>
             <Badge className={statusBg(lead.websiteStatus)}>
               {lead.websiteStatus?.replace('_', ' ')}
             </Badge>
@@ -33,6 +36,11 @@ export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate
           <p className="text-xs text-slate-400">
             {lead.category || 'Local Business'} • {lead.address || 'Address unavailable'}
           </p>
+          {lead.intentSignal && (
+            <p className="text-xs text-amber-300/90 mt-1.5 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-lg inline-block">
+              Intent Signal: {lead.intentSignal}
+            </p>
+          )}
           {lead.websiteUrl && /^https?:\/\//i.test(lead.websiteUrl) && (
             <a
               href={lead.websiteUrl}
@@ -48,6 +56,7 @@ export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate
         <div className="flex items-center gap-2 no-print">
           <a
             href={
+              lead.sourceUrl ||
               lead.mapsUrl ||
               (lead.lat && lead.lng
                 ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lng}`
@@ -58,9 +67,9 @@ export default function AnalyzerPanel({ lead, onAnalyze, analyzing, onLeadUpdate
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center justify-center gap-1.5 font-medium rounded-xl text-xs px-3.5 py-2 bg-white/[0.05] hover:bg-white/[0.09] text-slate-200 border border-white/[0.09] hover:border-white/[0.18] transition-all"
-            title="Open in Google Maps"
+            title={`Open on ${sourceMeta(lead.source).label}`}
           >
-            <IconMapPin className="w-3.5 h-3.5 text-emerald-400" /> Maps <IconExternalLink className="w-3 h-3 text-slate-400" />
+            <IconMapPin className="w-3.5 h-3.5 text-emerald-400" /> {lead.source && lead.source !== 'google_maps' ? 'Source' : 'Maps'} <IconExternalLink className="w-3 h-3 text-slate-400" />
           </a>
           <Button
             onClick={() => onAnalyze(lead._id)}

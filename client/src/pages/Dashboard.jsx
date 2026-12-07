@@ -17,6 +17,7 @@ import useStore from '../store/index.js';
 
 const BLANK_FILTERS = {
   search: '',
+  source: '',
   websiteStatus: '',
   scoreLabel: '',
   pipelineStatus: '',
@@ -61,12 +62,13 @@ export default function Dashboard() {
   const filteredLeads = useMemo(() => {
     const q = filters.search.trim().toLowerCase();
     return leads.filter(l => {
+      if (filters.source && (l.source || 'google_maps') !== filters.source) return false;
       if (filters.websiteStatus && l.websiteStatus !== filters.websiteStatus) return false;
       if (filters.scoreLabel && l.scoreLabel !== filters.scoreLabel) return false;
       if (filters.pipelineStatus && l.pipelineStatus !== filters.pipelineStatus) return false;
       if (filters.hasEmail && !l.email) return false;
       if (q) {
-        const hay = `${l.name || ''} ${l.category || ''} ${l.address || ''} ${l.country || ''} ${l.phone || ''} ${l.email || ''}`.toLowerCase();
+        const hay = `${l.name || ''} ${l.category || ''} ${l.address || ''} ${l.country || ''} ${l.phone || ''} ${l.email || ''} ${l.intentSignal || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

@@ -8,6 +8,8 @@ module.exports = {
     HAS_WEBSITE: 10, // baseline; reduced further if site analysis score is high
     highRating:  15, // bonus when rating >= 4.0 AND reviewCount >= 20
     hasPhone:    10,
+    hasEmail:    5,
+    intentBonus: 25, // bonus for active buyer-intent posts (e.g. Reddit)
     categoryBonus: {
       salon:             10,
       clinic:            12,
