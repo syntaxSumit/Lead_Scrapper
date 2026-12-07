@@ -167,6 +167,11 @@ export default function Dashboard() {
               onSearch={discover}
               loading={searchLoading}
               onCollapse={leads.length > 0 ? () => setSearchOpen(false) : null}
+              onSwarmComplete={async () => {
+                await fetchLeads();
+                await fetchStats();
+                setFilters(BLANK_FILTERS);
+              }}
             />
             <SavedSearches onRun={params => discover(params)} />
           </div>

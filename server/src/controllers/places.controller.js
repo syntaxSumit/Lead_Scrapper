@@ -1,4 +1,5 @@
 const { discoverLeads } = require('../services/discovery.service');
+const { startNicheSwarm, getNicheSwarmStatus } = require('../services/nicheSwarm.service');
 const SavedSearch = require('../models/SavedSearch');
 
 async function search(req, res, next) {
@@ -46,10 +47,10 @@ async function search(req, res, next) {
 
 async function saveSearch(req, res, next) {
   try {
-    const { name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, filters } = req.body;
+    const { name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, niches, filters } = req.body;
     if (!name) return res.status(400).json({ error: 'Search name is required' });
     const doc = await SavedSearch.create({
-      name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, filters,
+      name, query, location, state, country, radius, limit, category, onlyNeedWebsite, sources, niches, filters,
       userId: req.user._id,
     });
     res.status(201).json(doc);
@@ -70,4 +71,86 @@ async function deleteSavedSearch(req, res, next) {
   } catch (e) { next(e); }
 }
 
-module.exports = { search, saveSearch, getSavedSearches, deleteSavedSearch };
+async function swarmStart(req, res, next) {
+  try {
+    const {
+      niches,
+      location,
+      state,
+      country,
+      lat,
+      lng,
+      radius,
+      perNicheLimit = 10,
+      minReviews = 0,
+      strictNoWebsite = true,
+    } = req.body || {};
+
+    if (!Array.isArray(niches) || niches.length === 0) {
+      return res.status(400).json({ error: 'niches must be a non-empty array' });
+    }
+
+    const cleanNiches = niches.map(n => String(n || '').trim()).filter(Boolean);
+    if (cleanNiches.length === 0) {
+      return res.status(400).json({ error: 'At least one non-empty niche is required' });
+    }
+    if (new Set(cleanNiches.map(n => n.toLowerCase())).size > 10) {
+      return res.status(400).json({ error: 'Maximum 10 unique niches allowed per swarm' });
+    }
+
+    const parsedLat = lat != null && lat !== '' ? parseFloat(lat) : undefined;
+    const parsedLng = lng != null && lng !== '' ? parseFloat(lng) : undefined;
+    const hasCoords = Number.isFinite(parsedLat) && Number.isFinite(parsedLng);
+    const hasLocationText = Boolean(
+      String(location || '').trim() ||
+      String(state || '').trim() ||
+      String(country || '').trim()
+    );
+
+    if (!hasLocationText && !hasCoords) {
+      return res.status(400).json({ error: 'Please enter a location, select a country/state, or use GPS' });
+    }
+
+    const result = await startNicheSwarm({
+      niches: cleanNiches,
+      location,
+      state,
+      country,
+      lat: hasCoords ? parsedLat : undefined,
+      lng: hasCoords ? parsedLng : undefined,
+      radius: radius ? parseInt(radius, 10) : undefined,
+      perNicheLimit: parseInt(perNicheLimit, 10) || 10,
+      minReviews: minReviews != null ? Math.max(0, parseInt(minReviews, 10) || 0) : 0,
+      strictNoWebsite: strictNoWebsite !== false,
+      userId: req.user._id,
+    });
+
+    res.status(202).json(result);
+  } catch (e) {
+    if (e.statusCode === 409) {
+      return res.status(409).json({ error: e.message });
+    }
+    if (e.statusCode === 400) {
+      return res.status(400).json({ error: e.message });
+    }
+    next(e);
+  }
+}
+
+async function swarmStatus(req, res, next) {
+  try {
+    const status = getNicheSwarmStatus(req.user._id);
+    res.json(status);
+  } catch (e) {
+    next(e);
+  }
+}
+
+module.exports = {
+  search,
+  saveSearch,
+  getSavedSearches,
+  deleteSavedSearch,
+  swarmStart,
+  swarmStatus,
+};

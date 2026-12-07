@@ -4,10 +4,11 @@ import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Select from '../ui/Select.jsx';
 import Spinner from '../ui/Spinner.jsx';
-import { IconGlobe, IconMapPin, IconSparkles, IconSave, IconFlame } from '../ui/Icons.jsx';
+import SwarmLauncher from './SwarmLauncher.jsx';
+import { IconGlobe, IconMapPin, IconSparkles, IconSave, IconFlame, IconSearch } from '../ui/Icons.jsx';
 import { saveSearch } from '../../api/places.js';
 
-const COUNTRIES = [
+export const COUNTRIES = [
   { value: 'India', label: 'India' },
   { value: 'United States', label: 'United States (USA)' },
   { value: 'United Kingdom', label: 'United Kingdom (UK)' },
@@ -24,7 +25,7 @@ const COUNTRIES = [
   { value: 'other', label: 'Other Country…' },
 ];
 
-const INDIAN_STATES = [
+export const INDIAN_STATES = [
   { value: '', label: 'All / Select State…' },
   { value: 'Delhi', label: 'Delhi / NCR' },
   { value: 'Maharashtra', label: 'Maharashtra' },
@@ -76,7 +77,8 @@ const PLATFORM_SOURCES = [
   { id: 'reddit',        label: 'Reddit Intent', hint: 'Active website buyers' },
 ];
 
-export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
+export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmComplete }) {
+  const [mode, setMode] = useState('single');
   const [form, setForm] = useState({
     country: 'India',
     customCountry: '',
@@ -200,17 +202,40 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
           </div>
           <div>
             <h2 className="text-sm font-semibold text-slate-100 tracking-tight">
-              Discover Global &amp; Local Hot Leads
+              {mode === 'swarm' ? 'Swarm Niche Hunter' : 'Discover Global & Local Hot Leads'}
             </h2>
             <p className="text-xs text-slate-400">
-              Search businesses in India or abroad that need a website, then reach out via Email or WhatsApp
+              {mode === 'swarm'
+                ? 'Launch parallel per-niche workers to find highest-reviewed businesses with no website'
+                : 'Search businesses in India or abroad that need a website, then reach out via Email or WhatsApp'}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-emerald-300/80 font-mono px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 hidden sm:inline">
-            Multi-Platform Discovery
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center bg-[#122c22]/90 border border-emerald-500/20 rounded-xl p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setMode('single')}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                mode === 'single'
+                  ? 'bg-[#1a4335] text-emerald-300 font-medium border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-emerald-200'
+              }`}
+            >
+              <IconSearch className="w-3.5 h-3.5" /> Single Search
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('swarm')}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+                mode === 'swarm'
+                  ? 'bg-[#1a4335] text-emerald-300 font-medium border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-emerald-200'
+              }`}
+            >
+              <IconSparkles className="w-3.5 h-3.5" /> Swarm Niche Hunter
+            </button>
+          </div>
           {onCollapse && (
             <Button type="button" size="sm" variant="ghost" onClick={onCollapse} className="text-xs text-slate-400 hover:text-slate-200">
               Hide Search
@@ -219,6 +244,9 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
         </div>
       </div>
 
+      {mode === 'swarm' ? (
+        <SwarmLauncher onSwarmComplete={onSwarmComplete} />
+      ) : (
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Platform Selector */}
         <div>
@@ -393,6 +421,7 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse }) {
           </div>
         )}
       </form>
+      )}
     </section>
   );
 }
