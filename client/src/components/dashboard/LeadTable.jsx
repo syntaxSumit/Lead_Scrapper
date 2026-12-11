@@ -147,8 +147,8 @@ export default function LeadTable({
       onLeadUpdate?.(data);
       toast.success('Audit & English Pitch ready!');
       navigate(`/leads/${id}`);
-    } catch {
-      if (mountedRef.current) toast.error('Analysis failed');
+    } catch (err) {
+      if (mountedRef.current) toast.error(err.response?.data?.error || 'Analysis failed');
     } finally {
       if (mountedRef.current) {
         setAnalyzingIds(prev => {

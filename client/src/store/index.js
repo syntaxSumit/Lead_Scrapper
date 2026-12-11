@@ -8,7 +8,21 @@ const useStore = create(
       token: null,
       user:  null,
       setAuth:  (token, user) => set({ token, user }),
-      logout:   () => set({ token: null, user: null, view: 'table', filters: {}, selectedLeads: [] }),
+      logout:   () => set({ token: null, user: null, view: 'table', filters: {}, selectedLeads: [], leads: [], stats: null, total: 0, pages: 1 }),
+
+      // Leads cache (in-memory only so Back navigation renders instantly)
+      leads: [],
+      stats: null,
+      total: 0,
+      pages: 1,
+      setLeadsData: ({ leads, total, pages }) => set({ leads, total, pages }),
+      setStats: (stats) => set({ stats }),
+      syncLead: (updated) => set(s => (
+        updated?._id
+          ? { leads: s.leads.map(l => l._id === updated._id ? updated : l) }
+          : s
+      )),
+      updateLeadsState: (updater) => set(updater),
 
       // Theme
       darkMode: true,

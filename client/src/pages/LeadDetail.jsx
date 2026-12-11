@@ -8,6 +8,7 @@ import Select from '../components/ui/Select.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
 import { getLead, updateLead } from '../api/leads.js';
 import { analyzeLead } from '../api/analyze.js';
+import useStore from '../store/index.js';
 import toast from 'react-hot-toast';
 
 const PIPELINE_OPTIONS = [
@@ -51,6 +52,7 @@ export default function LeadDetail() {
 
   function syncLeadState(updated) {
     setLead(updated);
+    useStore.getState().syncLead(updated);
     if (updated?.notes !== undefined) {
       setNotes(updated.notes || '');
     }
@@ -62,8 +64,8 @@ export default function LeadDetail() {
       const { data } = await analyzeLead(id);
       syncLeadState(data);
       toast.success(data.pitchPlaybook ? 'Audit and pitch playbook ready' : 'Analysis refreshed successfully');
-    } catch {
-      toast.error('Analysis failed');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Analysis failed');
     } finally {
       setAnalyzing(false);
     }

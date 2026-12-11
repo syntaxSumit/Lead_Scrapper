@@ -129,7 +129,7 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const selectedModel = modelName || process.env.GEMINI_MODEL || 'gemini-1.5-flash';
+  const selectedModel = modelName || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
   const modelOptions = {
     model: selectedModel,
@@ -158,13 +158,17 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
   }
 }
 
+function buildVertexUrl(projectId, location, model) {
+  const host = location === 'global' ? 'aiplatform.googleapis.com' : `${location}-aiplatform.googleapis.com`;
+  return `https://${host}/v1/projects/${projectId}/locations/${location}/publishers/google/models/${model}:generateContent`;
+}
+
 async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperature = 0.3 }) {
   const client = await googleAuth.getClient();
   const token = await client.getAccessToken();
-  const selectedModel = modelName || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const primary = modelName || process.env.VERTEX_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+  const candidates = modelName ? [primary] : [...new Set([primary, 'gemini-3-flash-preview', 'gemini-2.5-flash'])];
   const location = process.env.VERTEX_LOCATION || 'global';
-
-  const url = `https://aiplatform.googleapis.com/v1/projects/${googleProjectId}/locations/${location}/publishers/google/models/${selectedModel}:generateContent`;
 
   const body = {
     contents: [
@@ -185,20 +189,33 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
     };
   }
 
-  const response = await axios.post(url, body, {
-    headers: {
-      Authorization: `Bearer ${token.token}`,
-      'Content-Type': 'application/json',
-    },
-    timeout: 30000,
-  });
+  let lastErr;
+  for (let i = 0; i < candidates.length; i++) {
+    const selectedModel = candidates[i];
+    const url = buildVertexUrl(googleProjectId, location, selectedModel);
+    try {
+      const response = await axios.post(url, body, {
+        headers: {
+          Authorization: `Bearer ${token.token}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 60000,
+      });
 
-  const content = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!content) {
-    throw new Error('Google Cloud Vertex AI returned empty response');
+      const content = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!content) {
+        throw new Error('Google Cloud Vertex AI returned empty response');
+      }
+      return cleanJSONResponse(content);
+    } catch (err) {
+      lastErr = err;
+      const upstreamMsg = err.response?.data?.error?.message || err.message;
+      console.error(`[Vertex AI Error] (${selectedModel}):`, upstreamMsg);
+      if (err.response?.status === 404 && i < candidates.length - 1) continue;
+      throw new Error(`Vertex AI (${selectedModel}): ${upstreamMsg}`);
+    }
   }
-
-  return cleanJSONResponse(content);
+  throw lastErr;
 }
 
 /**
@@ -221,4 +238,4 @@ async function generateJSON({ prompt, systemPrompt, modelName, temperature = 0.3
   return callDirectGemini({ prompt, systemPrompt, modelName, temperature });
 }
 
-module.exports = { generateJSON };
+module.exports = { generateJSON, buildVertexUrl };

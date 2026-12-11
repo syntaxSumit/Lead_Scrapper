@@ -10,6 +10,7 @@ const outreachController = require('../src/controllers/outreach.controller');
 const whatsappController = require('../src/controllers/whatsapp.controller');
 const Lead = require('../src/models/Lead');
 const scoringService = require('../src/services/scoring.service');
+const { buildVertexUrl } = require('../src/services/ai.service');
 
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
   process.env.JWT_SECRET = 'test-secret-key-with-at-least-32-chars';
@@ -221,6 +222,18 @@ async function runTests() {
     assert.strictEqual(isOriginAllowed('https://evil.vercel.app.attacker.com', prodOpts), false);
     assert.strictEqual(isOriginAllowed('http://localhost:5173', prodOpts), false);
     assert.strictEqual(isOriginAllowed('http://localhost:5173', { allowed: [], nodeEnv: 'development' }), true);
+  }
+
+  // 10. ai.service.js: Vertex AI endpoint uses global host or regional <loc>-aiplatform host
+  {
+    assert.strictEqual(
+      buildVertexUrl('proj-1', 'global', 'gemini-3.5-flash'),
+      'https://aiplatform.googleapis.com/v1/projects/proj-1/locations/global/publishers/google/models/gemini-3.5-flash:generateContent'
+    );
+    assert.strictEqual(
+      buildVertexUrl('proj-1', 'us-central1', 'gemini-2.5-flash'),
+      'https://us-central1-aiplatform.googleapis.com/v1/projects/proj-1/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent'
+    );
   }
 
   console.log('ALL SECURITY AND FIXES TESTS PASSED');
