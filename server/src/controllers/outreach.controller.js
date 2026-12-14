@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Lead = require('../models/Lead');
-const { generateOutreach } = require('../services/outreach.service');
+const { generateOutreach, sanitizeSenderName } = require('../services/outreach.service');
+const { externalApiQueue } = require('../middleware/rateLimit');
 
 const LANGS = ['hinglish', 'hindi', 'english'];
 
@@ -16,7 +17,14 @@ async function generate(req, res, next) {
     const lead = await Lead.findOne({ _id: req.params.id, userId: req.user._id });
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
-    const outreach = await generateOutreach({ lead: lead.toObject(), language });
+    const senderName =
+      sanitizeSenderName(req.body?.senderName) ||
+      sanitizeSenderName(req.user?.senderName) ||
+      sanitizeSenderName(req.user?.name);
+
+    const outreach = await externalApiQueue(() =>
+      generateOutreach({ lead: lead.toObject(), language, senderName })
+    );
     lead.outreach = outreach;
     await lead.save();
 

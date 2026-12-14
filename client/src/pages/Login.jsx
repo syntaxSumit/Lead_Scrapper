@@ -4,6 +4,7 @@ import Card from '../components/ui/Card.jsx';
 import Input from '../components/ui/Input.jsx';
 import Button from '../components/ui/Button.jsx';
 import Spinner from '../components/ui/Spinner.jsx';
+import GoogleSignInButton from '../components/auth/GoogleSignInButton.jsx';
 import { IconTarget } from '../components/ui/Icons.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import useStore from '../store/index.js';
@@ -16,7 +17,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
-  const { handleLogin, handleRegister, loading } = useAuth();
+  const { handleLogin, handleRegister, handleGoogleLogin, loading } = useAuth();
 
   // shortcut: warm up Render server early while user types credentials
   useEffect(() => {
@@ -86,9 +87,19 @@ export default function Login() {
           />
 
           <Button type="submit" disabled={loading} className="w-full mt-3 h-[42px] text-sm">
-            {loading ? <Spinner size={4} /> : isRegister ? 'Create Account' : 'Sign In'}
+            {loading ? <Spinner size={4} className="text-white" /> : isRegister ? 'Create Account' : 'Sign In'}
           </Button>
         </form>
+
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-white/[0.08]" />
+          <span className="text-[11px] uppercase tracking-wider text-slate-400 font-medium">
+            or continue with Gmail
+          </span>
+          <div className="h-px flex-1 bg-white/[0.08]" />
+        </div>
+
+        <GoogleSignInButton onCredential={handleGoogleLogin} disabled={loading} />
 
         <div className="mt-6 text-center text-xs text-slate-400 pt-4 border-t border-white/[0.06]">
           {isRegister ? 'Already have an account?' : "Don't have an account?"}{' '}

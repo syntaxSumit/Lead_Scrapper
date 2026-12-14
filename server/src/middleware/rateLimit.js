@@ -9,6 +9,7 @@ const apiLimiter = rateLimit({
   skip: (req) =>
     req.method === 'GET' &&
     (req.path === '/places/swarm/status' ||
+      req.path === '/analyze/full-audit/status' ||
       req.path === '/whatsapp/status' ||
       req.path === '/whatsapp/campaign/status' ||
       req.path === '/health'),

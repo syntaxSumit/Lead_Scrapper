@@ -1,7 +1,12 @@
 const pLimit = require('p-limit');
 const Lead = require('../models/Lead');
 const SeenPlace = require('../models/SeenPlace');
-const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
+const {
+  fetchGooglePlacesCandidates,
+  buildFullLocation,
+  tryAcquireSearchLock,
+  releaseSearchLock,
+} = require('./places.service');
 const { detectWebsiteInfo } = require('./websiteDetect.service');
 const { computeLeadScore } = require('./scoring.service');
 const { sanitizeHttpUrl } = require('../utils/safeHttp');
@@ -310,7 +315,7 @@ async function executeNicheSwarm({
       if (el.place_id) seenSet.add(el.place_id);
     }
 
-    const { fullLocation } = buildFullLocation(location, stateRegion);
+    const { effectiveCountry, fullLocation } = buildFullLocation(location, stateRegion, country);
 
     const limitConcurrency = pLimit(WORKER_CONCURRENCY);
     const settled = await Promise.allSettled(
@@ -319,6 +324,7 @@ async function executeNicheSwarm({
           runWorkerForNiche({
             worker,
             fullLocation,
+            effectiveCountry,
             lat,
             lng,
             radius,
@@ -349,22 +355,22 @@ async function executeNicheSwarm({
 
     const deduped = deduplicateCrossNiche(allRanked, seenSet);
 
-    if (existingLeads.length > 0) {
-      await SeenPlace.bulkWrite(
-        existingLeads.map(l => ({
-          updateOne: {
-            filter: { userId, place_id: l.place_id },
-            update: { $setOnInsert: { userId, place_id: l.place_id, name: l.name } },
-            upsert: true,
-          },
-        })),
-        { ordered: false }
-      );
-    }
-
-    await Lead.deleteMany({ userId });
-
     if (deduped.length > 0) {
+      if (existingLeads.length > 0) {
+        await SeenPlace.bulkWrite(
+          existingLeads.map(l => ({
+            updateOne: {
+              filter: { userId, place_id: l.place_id },
+              update: { $setOnInsert: { userId, place_id: l.place_id, name: l.name } },
+              upsert: true,
+            },
+          })),
+          { ordered: false }
+        );
+      }
+
+      await Lead.deleteMany({ userId });
+
       await SeenPlace.bulkWrite(
         deduped.map(p => ({
           updateOne: {
@@ -383,7 +389,7 @@ async function executeNicheSwarm({
           name: item.name,
           category: nicheLabel,
           address: item.address,
-          country: item.country || undefined,
+          country: item.country || effectiveCountry || undefined,
           phone: item.phone,
           email: item.email,
           rating: item.rating,
@@ -412,7 +418,8 @@ async function executeNicheSwarm({
             update: { $set: doc },
             upsert: true,
           },
-        }))
+        })),
+        { ordered: false }
       );
 
       state.totalLeadsSaved = docs.length;
@@ -420,6 +427,7 @@ async function executeNicheSwarm({
   } catch (err) {
     state.error = err.message || 'Swarm execution failed';
   } finally {
+    releaseSearchLock(userId, 'swarm');
     state.running = false;
     state.finishedAt = new Date();
   }
@@ -469,6 +477,15 @@ async function startNicheSwarm({
   const existing = swarmStates.get(userKey);
   if (existing?.running) {
     throw createValidationError('A niche swarm is already running for this user', 409);
+  }
+  const lock = tryAcquireSearchLock(userKey, 'swarm');
+  if (!lock.ok) {
+    throw createValidationError(
+      lock.activeType === 'discovery'
+        ? 'A lead search is already in progress for this user'
+        : 'A niche swarm is already running for this user',
+      409
+    );
   }
 
   const safePerNicheLimit = Math.max(1, Math.min(parseInt(perNicheLimit, 10) || 10, 50));

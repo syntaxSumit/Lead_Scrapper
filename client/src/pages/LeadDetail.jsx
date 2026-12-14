@@ -25,6 +25,10 @@ export default function LeadDetail() {
   const navigate = useNavigate();
   const notesId = useId();
 
+  const user = useStore(s => s.user);
+  const waConnected = useStore(s => s.waConnected);
+  const senderName = (user?.senderName || user?.name || '').trim();
+
   const [lead, setLead] = useState(null);
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -61,9 +65,14 @@ export default function LeadDetail() {
   async function handleAnalyze() {
     setAnalyzing(true);
     try {
-      const { data } = await analyzeLead(id);
+      const language = lead?.pitchPlaybook?.language || 'english';
+      const { data } = await analyzeLead(id, language, senderName || undefined);
       syncLeadState(data);
-      toast.success(data.pitchPlaybook ? 'Audit and pitch playbook ready' : 'Analysis refreshed successfully');
+      if (data?.analysis?.error) {
+        toast.error(`Audit incomplete: ${data.analysis.error}`);
+      } else {
+        toast.success(data.pitchPlaybook ? 'Audit and pitch playbook ready' : 'Analysis refreshed successfully');
+      }
     } catch (err) {
       toast.error(err.response?.data?.error || 'Analysis failed');
     } finally {
@@ -76,8 +85,8 @@ export default function LeadDetail() {
       const { data } = await updateLead(id, { notes });
       syncLeadState(data);
       toast.success('Notes saved');
-    } catch {
-      toast.error('Could not save notes');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not save notes');
     }
   }
 
@@ -86,8 +95,8 @@ export default function LeadDetail() {
       const { data } = await updateLead(id, { pipelineStatus: status });
       syncLeadState(data);
       toast.success(`Pipeline moved to ${status}`);
-    } catch {
-      toast.error('Failed to update status');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to update status');
     }
   }
 
@@ -112,7 +121,7 @@ export default function LeadDetail() {
     <div className="min-h-screen bg-base p-4 sm:p-8">
       <div className="max-w-6xl mx-auto space-y-6">
         {/* Navigation & back button */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between no-print">
           <Button variant="ghost" size="sm" onClick={() => navigate('/')}>
             ← Back to Leads
           </Button>
@@ -122,7 +131,7 @@ export default function LeadDetail() {
         </div>
 
         {/* Lead CRM Pipeline & Notes Bar */}
-        <Card className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4 bg-surface border border-border">
+        <Card className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4 bg-surface border border-border no-print">
           <div>
             <Select
               label="CRM Pipeline Stage"
@@ -160,6 +169,7 @@ export default function LeadDetail() {
         onClose={() => setShowOutreach(false)}
         lead={lead}
         onLeadUpdate={syncLeadState}
+        waConnected={waConnected}
       />
     </div>
   );

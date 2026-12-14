@@ -9,6 +9,7 @@ async function search(req, res, next) {
       query,
       location,
       state,
+      country,
       lat,
       lng,
       radius,
@@ -40,6 +41,7 @@ async function search(req, res, next) {
       query,
       location,
       state,
+      country,
       lat:    hasCoords ? parsedLat : undefined,
       lng:    hasCoords ? parsedLng : undefined,
       radius: radius ? parseInt(radius, 10) : undefined,
@@ -56,22 +58,49 @@ async function search(req, res, next) {
 
 async function saveSearch(req, res, next) {
   try {
-    const { name, query, location, state, lat, lng, radius, limit, category, onlyNeedWebsite, sources, niches, filters } = req.body || {};
-    if (typeof name !== 'string' || !name.trim()) {
-      return res.status(400).json({ error: 'Search name is required' });
-    }
-    const doc = await SavedSearch.create({
-      name: name.trim().slice(0, 120),
+    const {
+      name,
       query,
       location,
       state,
+      country,
+      lat,
+      lng,
       radius,
       limit,
       category,
       onlyNeedWebsite,
       sources,
       niches,
-      filters: { ...(filters || {}), ...(Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? { lat: Number(lat), lng: Number(lng) } : {}) },
+      filters,
+    } = req.body || {};
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Search name is required' });
+    }
+
+    const plainFilters = (filters && typeof filters === 'object' && !Array.isArray(filters))
+      ? { ...filters }
+      : {};
+    const parsedLat = lat != null && lat !== '' ? parseFloat(lat) : undefined;
+    const parsedLng = lng != null && lng !== '' ? parseFloat(lng) : undefined;
+    if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng)) {
+      plainFilters.lat = parsedLat;
+      plainFilters.lng = parsedLng;
+    }
+
+    const doc = await SavedSearch.create({
+      name: name.trim().slice(0, 120),
+      query,
+      location,
+      state,
+      country: typeof country === 'string' && country.trim() ? country.trim() : undefined,
+      radius,
+      limit,
+      category,
+      onlyNeedWebsite,
+      sources,
+      niches,
+      filters: plainFilters,
       userId: req.user._id,
     });
     res.status(201).json(doc);
@@ -139,6 +168,7 @@ async function swarmStart(req, res, next) {
       niches: cleanNiches,
       location,
       state,
+      country,
       lat: hasCoords ? parsedLat : undefined,
       lng: hasCoords ? parsedLng : undefined,
       radius: radius ? parseInt(radius, 10) : undefined,

@@ -5,6 +5,7 @@ import Spinner from '../ui/Spinner.jsx';
 import { IconSparkles, IconTarget, IconMessageSquare, IconWhatsApp } from '../ui/Icons.jsx';
 import { generatePitch } from '../../api/analyze.js';
 import { waLink } from '../../utils/format.js';
+import useStore from '../../store/index.js';
 import toast from 'react-hot-toast';
 
 const LANGS = [
@@ -40,19 +41,22 @@ function Label({ children, className = 'text-slate-400' }) {
 }
 
 export default function PitchPlaybook({ lead, onLeadUpdate }) {
+  const user = useStore(s => s.user);
+  const senderName = (user?.senderName || user?.name || '').trim();
   const p = lead.pitchPlaybook;
   const [lang, setLang] = useState(p?.language || 'english');
   const [loading, setLoading] = useState(false);
   const [openObj, setOpenObj] = useState(0);
 
   useEffect(() => {
-    if (p?.language) setLang(p.language);
+    setLang(p?.language || 'english');
+    setOpenObj(0);
   }, [lead._id, p?.language]);
 
   async function regenerate(language = lang) {
     setLoading(true);
     try {
-      const { data } = await generatePitch(lead._id, language);
+      const { data } = await generatePitch(lead._id, language, senderName || undefined);
       onLeadUpdate?.(data);
       toast.success('Pitch playbook ready');
     } catch (e) {
@@ -116,6 +120,9 @@ export default function PitchPlaybook({ lead, onLeadUpdate }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-xs font-bold uppercase tracking-wider text-emerald-200 bg-emerald-600/30 px-2.5 py-1 rounded-lg border border-emerald-400/40 font-mono shadow-sm">
             Agency: {p.agencyName || 'make4yu'}
+          </span>
+          <span className="text-xs font-semibold text-teal-200 bg-teal-500/15 px-2.5 py-1 rounded-lg border border-teal-400/30 font-mono">
+            Sender: {senderName || 'Set Name'}
           </span>
           <span className="text-xs text-slate-300 font-medium leading-relaxed">
             ✨ {p.agencyOffer || '2 free sample designs before you pay, live in ~7 days, client edits their own site, live dashboard included.'}

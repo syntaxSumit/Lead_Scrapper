@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const Lead = require('../models/Lead');
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const ALLOWED_SORTS = new Set([
   '-leadScore', 'leadScore',
   '-reviewCount', 'reviewCount',
@@ -34,7 +36,14 @@ async function getLeads(req, res, next) {
     if (typeof pipelineStatus === 'string' && pipelineStatus) filter.pipelineStatus = pipelineStatus;
     if (typeof source === 'string' && source) filter.source = source;
     if (typeof search === 'string' && search.trim()) {
-      filter.name = new RegExp(escapeRegex(search.trim()), 'i');
+      const searchRe = new RegExp(escapeRegex(search.trim().slice(0, 120)), 'i');
+      filter.$or = [
+        { name: searchRe },
+        { category: searchRe },
+        { address: searchRe },
+        { phone: searchRe },
+        { email: searchRe },
+      ];
     }
 
     const parsedMinRating = minRating !== undefined ? parseFloat(minRating) : NaN;
@@ -102,8 +111,20 @@ async function updateLead(req, res, next) {
       }
     }
     if (email !== undefined) {
-      if (email !== null && typeof email !== 'string') return res.status(400).json({ error: 'Invalid email' });
-      update.email = typeof email === 'string' ? email.trim() : null;
+      if (email === null) {
+        update.email = null;
+      } else if (typeof email !== 'string') {
+        return res.status(400).json({ error: 'Invalid email' });
+      } else {
+        const cleanEmail = email.trim().toLowerCase();
+        if (!cleanEmail) {
+          update.email = null;
+        } else if (cleanEmail.length > 254 || !EMAIL_RE.test(cleanEmail)) {
+          return res.status(400).json({ error: 'Valid email address is required' });
+        } else {
+          update.email = cleanEmail;
+        }
+      }
     }
 
     const lead = await Lead.findOneAndUpdate(
@@ -140,8 +161,8 @@ async function deleteSelectedLeads(req, res, next) {
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ error: 'ids array is required' });
     }
-    if (ids.length > 200 || !ids.every(id => mongoose.isValidObjectId(id))) {
-      return res.status(400).json({ error: 'ids must contain 1 to 200 valid lead IDs' });
+    if (ids.length > 500 || !ids.every(id => typeof id === 'string' && mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ error: 'ids must contain 1 to 500 valid lead IDs' });
     }
     const result = await Lead.deleteMany({ _id: { $in: ids }, userId: req.user._id });
     res.json({ ok: true, deletedCount: result.deletedCount });

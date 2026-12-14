@@ -321,7 +321,7 @@ export default function DiscoveryForm({ loading, onSearch, onCollapse, onSwarmCo
           <div className="flex gap-2.5 items-stretch">
             <Button type="submit" disabled={loading} className="flex-1 h-[42px] shadow-md shadow-emerald-950/40">
               {loading ? (
-                <><Spinner size={4} /> Finding Leads…</>
+                <><Spinner size={4} className="text-white" /> Finding Leads…</>
               ) : (
                 <><IconSparkles className="w-4 h-4" /> Find Leads</>
               )}

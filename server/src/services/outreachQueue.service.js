@@ -1,6 +1,8 @@
 const Lead = require('../models/Lead');
-const { sendMessage, getStatus } = require('./whatsapp.service');
-const { generateOutreach } = require('./outreach.service');
+const User = require('../models/User');
+const whatsappService = require('./whatsapp.service');
+const { generateOutreach, sanitizeSenderName } = require('./outreach.service');
+const { externalApiQueue } = require('../middleware/rateLimit');
 
 const VALID_TARGETS = ['NO_WEBSITE', 'BROKEN', 'SOCIAL_ONLY', 'HAS_WEBSITE'];
 const VALID_LANGS = ['hinglish', 'hindi', 'english'];
@@ -46,6 +48,7 @@ async function startCampaign({
   delayMax = 55,
   maxCount = 30,
   targets = ['NO_WEBSITE', 'BROKEN'],
+  senderName = '',
   userId,
 }) {
   if (!userId) throw new Error('userId is required');
@@ -56,7 +59,7 @@ async function startCampaign({
     throw new Error('Campaign already running');
   }
 
-  const waStatus = getStatus(userKey);
+  const waStatus = whatsappService.getStatus(userKey);
   if (!waStatus.connected) {
     throw new Error('WhatsApp not connected — scan QR first');
   }
@@ -81,6 +84,7 @@ async function startCampaign({
   campaigns.set(userKey, campaign);
 
   let leads;
+  let resolvedSender = sanitizeSenderName(senderName);
   try {
     leads = await Lead.find({
       userId,
@@ -90,6 +94,17 @@ async function startCampaign({
     })
       .limit(safeCount)
       .lean();
+
+    if (!resolvedSender && typeof User.findById === 'function') {
+      try {
+        const userDoc = await User.findById(userId).select('name senderName').lean();
+        resolvedSender =
+          sanitizeSenderName(userDoc?.senderName) ||
+          sanitizeSenderName(userDoc?.name);
+      } catch (userErr) {
+        addLog(campaign, userKey, `Could not load user senderName: ${userErr.message}`, 'warn');
+      }
+    }
   } catch (err) {
     campaign.running = false;
     throw err;
@@ -103,7 +118,12 @@ async function startCampaign({
   campaign.total = leads.length;
   addLog(campaign, userKey, `Campaign started: ${leads.length} leads, language=${safeLang}, delay=${safeMin}-${safeMax}s`);
 
-  processQueue(campaign, userId, leads, { language: safeLang, delayMin: safeMin, delayMax: safeMax }).catch(err => {
+  processQueue(campaign, userId, leads, {
+    language: safeLang,
+    delayMin: safeMin,
+    delayMax: safeMax,
+    senderName: resolvedSender,
+  }).catch(err => {
     addLog(campaign, userKey, `Campaign crashed: ${err.message}`, 'error');
     campaign.running = false;
     campaign.current = null;
@@ -112,7 +132,7 @@ async function startCampaign({
   return { total: leads.length };
 }
 
-async function processQueue(campaign, userId, leads, { language, delayMin, delayMax }) {
+async function processQueue(campaign, userId, leads, { language, delayMin, delayMax, senderName = '' }) {
   const userKey = String(userId);
 
   for (let i = 0; i < leads.length; i++) {
@@ -121,7 +141,7 @@ async function processQueue(campaign, userId, leads, { language, delayMin, delay
       break;
     }
 
-    if (!getStatus(userKey).connected) {
+    if (!whatsappService.getStatus(userKey).connected) {
       addLog(campaign, userKey, 'WhatsApp disconnected — pausing campaign', 'error');
       break;
     }
@@ -131,7 +151,9 @@ async function processQueue(campaign, userId, leads, { language, delayMin, delay
 
     try {
       addLog(campaign, userKey, `[${i + 1}/${leads.length}] Generating pitch for ${lead.name}...`);
-      const outreach = await generateOutreach({ lead, language });
+      const outreach = await externalApiQueue(() =>
+        generateOutreach({ lead, language, senderName })
+      );
       const message = outreach.whatsapp;
 
       if (!message) {
@@ -141,7 +163,7 @@ async function processQueue(campaign, userId, leads, { language, delayMin, delay
       }
 
       addLog(campaign, userKey, `Sending to ${lead.name} (${lead.phone})...`);
-      await sendMessage(userKey, lead.phone, message);
+      await whatsappService.sendMessage(userKey, lead.phone, message);
 
       const stamp = `[Auto-outreach] WhatsApp sent at ${new Date().toLocaleString('en-IN')}`;
       const nextNotes = lead.notes ? `${lead.notes}\n${stamp}` : stamp;

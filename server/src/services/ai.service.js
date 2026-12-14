@@ -4,18 +4,18 @@ const fs = require('fs');
 const { GoogleAuth } = require('google-auth-library');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-// Check for Google Cloud Service Account (uses ₹28,569 credits)
+// Check for Google Cloud Service Account
 const keyPath = path.resolve(__dirname, '../../google-key.json');
 let googleAuth = null;
 let googleProjectId = null;
 
 if (fs.existsSync(keyPath)) {
   try {
-    process.env.GOOGLE_APPLICATION_CREDENTIALS = keyPath;
     const keyData = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
     googleProjectId = keyData.project_id || process.env.GCP_PROJECT_ID;
     if (googleProjectId) {
       googleAuth = new GoogleAuth({
+        keyFilename: keyPath,
         scopes: ['https://www.googleapis.com/auth/cloud-platform'],
       });
       console.log(`[AI] Google Cloud Vertex AI initialized from file for project ${googleProjectId}`);
@@ -43,16 +43,23 @@ if (fs.existsSync(keyPath)) {
   }
 }
 
+const DEFAULT_VERTEX_MODEL = 'gemini-2.5-flash';
+const RETRY_BASE_DELAY_MS = 400;
+const RETRY_JITTER_MS = 200;
+
 /**
  * Universal AI Caller
  * Supports:
- * 1. Google Cloud Vertex AI (uses ₹28,569 Google Cloud Credits)
+ * 1. Google Cloud Vertex AI (with fallback to Gateway/Gemini on auth or quota failure)
  * 2. AI Gateways (OpenRouter, Cloudflare, etc.)
  * 3. Direct Google Gemini API
  */
 
 function cleanJSONResponse(rawText) {
-  if (!rawText) return {};
+  if (typeof rawText !== 'string' || !rawText.trim()) {
+    throw new Error('AI returned an empty JSON response');
+  }
+
   const cleaned = rawText
     .trim()
     .replace(/^```json?\s*/i, '')
@@ -67,19 +74,66 @@ function cleanJSONResponse(rawText) {
     const lastBrace = cleaned.lastIndexOf('}');
     if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
       const extracted = cleaned.substring(firstBrace, lastBrace + 1);
-      return JSON.parse(extracted);
+      try {
+        return JSON.parse(extracted);
+      } catch (innerErr) {
+        throw new Error(`Failed to parse AI JSON response: ${innerErr.message}. Raw: ${rawText.slice(0, 200)}`);
+      }
     }
     throw new Error(`Failed to parse AI JSON response: ${err.message}. Raw: ${rawText.slice(0, 200)}`);
   }
 }
 
-async function callAIGateway({ prompt, systemPrompt, modelName, temperature = 0.3 }) {
-  let baseUrl = (process.env.AI_GATEWAY_URL || '').trim().replace(/\/+$/, '');
-  if (!baseUrl.endsWith('/chat/completions')) {
-    baseUrl = `${baseUrl}/chat/completions`;
+function isRetryableAIError(err) {
+  const status = err?.response?.status ?? err?.status ?? err?.statusCode;
+  if (status === 408 || status === 429 || status === 502 || status === 503 || status === 504) {
+    return true;
   }
+  const code = err?.code;
+  if (['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNABORTED'].includes(code)) {
+    return true;
+  }
+  const msg = String(err?.message || '');
+  return /\b(429|502|503|504)\b|rate.?limit|too many requests|temporarily unavailable|overloaded|timeout/i.test(msg);
+}
 
-  const apiKey = (process.env.AI_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+function isVertexFallbackEligible(err) {
+  const status = err?.response?.status ?? err?.status ?? err?.statusCode;
+  if (status === 401 || status === 403 || status === 429) {
+    return true;
+  }
+  const msg = String(err?.message || '');
+  return /\b(401|403|429)\b|auth|token|credential|permission|quota|rate.?limit|billing|resource.?exhausted|invalid_grant|unauthorized|forbidden/i.test(msg);
+}
+
+async function withRetry(fn, { maxAttempts = 3, baseDelayMs = RETRY_BASE_DELAY_MS, jitterMs = RETRY_JITTER_MS, label = 'AI' } = {}) {
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxAttempts || !isRetryableAIError(err)) {
+        throw err;
+      }
+      const delay = Math.round(baseDelayMs * (2 ** (attempt - 1)) + Math.random() * jitterMs);
+      console.warn(`[${label}] Transient error (attempt ${attempt}/${maxAttempts}), retrying in ${delay}ms: ${err.message}`);
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
+  throw lastErr;
+}
+
+async function callAIGateway({ prompt, systemPrompt, modelName, temperature = 0.3, retryOptions } = {}) {
+  const trimmedUrl = (process.env.AI_GATEWAY_URL || '').trim().replace(/\/+$/, '');
+  if (!trimmedUrl) {
+    throw new Error('AI_GATEWAY_URL is not configured.');
+  }
+  const baseUrl = trimmedUrl.endsWith('/chat/completions')
+    ? trimmedUrl
+    : `${trimmedUrl}/chat/completions`;
+
+  const apiKey = (process.env.AI_API_KEY || '').trim();
   if (!apiKey) {
     throw new Error('AI_API_KEY is not configured for AI Gateway.');
   }
@@ -94,24 +148,26 @@ async function callAIGateway({ prompt, systemPrompt, modelName, temperature = 0.
   const headers = {
     'Content-Type': 'application/json',
     'Authorization': `Bearer ${apiKey}`,
-    // Common gateway headers (e.g. OpenRouter attribution)
     'HTTP-Referer': 'https://leadscout.local',
     'X-Title': 'LeadScout',
   };
 
-  const response = await axios.post(
-    baseUrl,
-    {
-      model,
-      messages,
-      temperature,
-      // Many modern gateways support json_object response_format
-      response_format: { type: 'json_object' },
-    },
-    {
-      headers,
-      timeout: 45000,
-    }
+  const response = await withRetry(
+    () =>
+      axios.post(
+        baseUrl,
+        {
+          model,
+          messages,
+          temperature,
+          response_format: { type: 'json_object' },
+        },
+        {
+          headers,
+          timeout: 45000,
+        }
+      ),
+    { label: 'AI Gateway', ...retryOptions }
   );
 
   const content = response.data?.choices?.[0]?.message?.content;
@@ -122,14 +178,14 @@ async function callAIGateway({ prompt, systemPrompt, modelName, temperature = 0.
   return cleanJSONResponse(content);
 }
 
-async function callDirectGemini({ prompt, systemPrompt, modelName, temperature = 0.3 }) {
+async function callDirectGemini({ prompt, systemPrompt, modelName, temperature = 0.3, retryOptions } = {}) {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '').trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured in .env file.');
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const selectedModel = modelName || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const selectedModel = modelName || process.env.GEMINI_MODEL || DEFAULT_VERTEX_MODEL;
 
   const modelOptions = {
     model: selectedModel,
@@ -146,11 +202,20 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
   const model = genAI.getGenerativeModel(modelOptions);
 
   try {
-    const result = await Promise.race([
-      model.generateContent(prompt),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini API timeout after 30s')), 30000)),
-    ]);
-    const text = result.response.text();
+    const text = await withRetry(async () => {
+      let timeoutHandle;
+      try {
+        const result = await Promise.race([
+          model.generateContent(prompt),
+          new Promise((_, reject) => {
+            timeoutHandle = setTimeout(() => reject(new Error('Gemini API timeout after 30s')), 30000);
+          }),
+        ]);
+        return result.response.text();
+      } finally {
+        clearTimeout(timeoutHandle);
+      }
+    }, { label: 'Gemini API', ...retryOptions });
     return cleanJSONResponse(text);
   } catch (err) {
     console.error('[Gemini API Error]:', err.message);
@@ -163,11 +228,24 @@ function buildVertexUrl(projectId, location, model) {
   return `https://${host}/v1/projects/${projectId}/locations/${location}/publishers/google/models/${model}:generateContent`;
 }
 
-async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperature = 0.3 }) {
-  const client = await googleAuth.getClient();
-  const token = await client.getAccessToken();
-  const primary = modelName || process.env.VERTEX_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
-  const candidates = modelName ? [primary] : [...new Set([primary, 'gemini-3-flash-preview', 'gemini-2.5-flash'])];
+async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperature = 0.3, retryOptions } = {}) {
+  let accessToken;
+  try {
+    const client = await googleAuth.getClient();
+    const token = await client.getAccessToken();
+    accessToken = typeof token === 'string' ? token : token?.token;
+  } catch (authErr) {
+    authErr.status = authErr.status || 401;
+    throw authErr;
+  }
+  if (!accessToken) {
+    const err = new Error('Vertex AI failed to obtain access token');
+    err.status = 401;
+    throw err;
+  }
+
+  const primary = modelName || process.env.VERTEX_MODEL || process.env.GEMINI_MODEL || DEFAULT_VERTEX_MODEL;
+  const candidates = modelName ? [primary] : [...new Set([primary, DEFAULT_VERTEX_MODEL])];
   const location = process.env.VERTEX_LOCATION || 'global';
 
   const body = {
@@ -194,13 +272,17 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
     const selectedModel = candidates[i];
     const url = buildVertexUrl(googleProjectId, location, selectedModel);
     try {
-      const response = await axios.post(url, body, {
-        headers: {
-          Authorization: `Bearer ${token.token}`,
-          'Content-Type': 'application/json',
-        },
-        timeout: 60000,
-      });
+      const response = await withRetry(
+        () =>
+          axios.post(url, body, {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            timeout: 60000,
+          }),
+        { label: `Vertex AI (${selectedModel})`, ...retryOptions }
+      );
 
       const content = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!content) {
@@ -209,10 +291,15 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
       return cleanJSONResponse(content);
     } catch (err) {
       lastErr = err;
+      const status = err.response?.status ?? err.status;
       const upstreamMsg = err.response?.data?.error?.message || err.message;
       console.error(`[Vertex AI Error] (${selectedModel}):`, upstreamMsg);
-      if (err.response?.status === 404 && i < candidates.length - 1) continue;
-      throw new Error(`Vertex AI (${selectedModel}): ${upstreamMsg}`);
+      if (status === 404 && i < candidates.length - 1) continue;
+      const wrapped = new Error(`Vertex AI (${selectedModel}): ${upstreamMsg}`);
+      wrapped.status = status;
+      wrapped.code = err.code;
+      wrapped.response = err.response;
+      throw wrapped;
     }
   }
   throw lastErr;
@@ -221,21 +308,46 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
 /**
  * Main export: generateJSON
  * Automatically chooses:
- * 1. Google Cloud Vertex AI (if google-key.json is present, using ₹28,569 credits)
+ * 1. Google Cloud Vertex AI (with fallback to Gateway/Direct Gemini on auth/quota error)
  * 2. Gateway or Direct Gemini
  */
-async function generateJSON({ prompt, systemPrompt, modelName, temperature = 0.3 }) {
+async function generateJSON({ prompt, systemPrompt, modelName, temperature = 0.3, retryOptions } = {}) {
+  const gatewayUrl = (process.env.AI_GATEWAY_URL || '').trim();
+  const hasGateway = Boolean(gatewayUrl && (process.env.AI_API_KEY || '').trim());
+  const hasDirectGemini = Boolean((process.env.GEMINI_API_KEY || '').trim());
+
   if (googleAuth) {
-    return callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperature });
+    try {
+      return await callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperature, retryOptions });
+    } catch (err) {
+      if (isVertexFallbackEligible(err) && (hasGateway || hasDirectGemini)) {
+        const target = hasGateway ? 'AI Gateway' : 'Direct Gemini';
+        console.warn(`[AI] Vertex AI failed (${err.message}), falling back to ${target}`);
+        if (hasGateway) {
+          return callAIGateway({ prompt, systemPrompt, modelName, temperature, retryOptions });
+        }
+        return callDirectGemini({ prompt, systemPrompt, modelName, temperature, retryOptions });
+      }
+      throw err;
+    }
   }
 
-  const isGateway = Boolean(process.env.AI_GATEWAY_URL);
-
-  if (isGateway) {
-    return callAIGateway({ prompt, systemPrompt, modelName, temperature });
+  if (gatewayUrl) {
+    return callAIGateway({ prompt, systemPrompt, modelName, temperature, retryOptions });
   }
 
-  return callDirectGemini({ prompt, systemPrompt, modelName, temperature });
+  return callDirectGemini({ prompt, systemPrompt, modelName, temperature, retryOptions });
 }
 
-module.exports = { generateJSON, buildVertexUrl };
+function _setVertexForTest({ auth, projectId } = {}) {
+  googleAuth = auth ?? null;
+  googleProjectId = projectId ?? null;
+}
+
+module.exports = {
+  generateJSON,
+  buildVertexUrl,
+  cleanJSONResponse,
+  isRetryableAIError,
+  _setVertexForTest,
+};

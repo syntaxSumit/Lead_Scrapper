@@ -1,28 +1,23 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import StatsBar from '../components/dashboard/StatsBar.jsx';
 import LeadTable from '../components/dashboard/LeadTable.jsx';
 import LeadFilters from '../components/dashboard/LeadFilters.jsx';
+import FullAuditBanner from '../components/dashboard/FullAuditBanner.jsx';
 import MapView from '../components/dashboard/MapView.jsx';
 import SavedSearches from '../components/dashboard/SavedSearches.jsx';
 import DiscoveryForm from '../components/discovery/DiscoveryForm.jsx';
 import OutreachModal from '../components/outreach/OutreachModal.jsx';
 import AutoOutreachModal from '../components/outreach/AutoOutreachModal.jsx';
 import WhatsAppConnect from '../components/whatsapp/WhatsAppConnect.jsx';
+import SenderNameModal from '../components/auth/SenderNameModal.jsx';
 import Button from '../components/ui/Button.jsx';
+import Spinner from '../components/ui/Spinner.jsx';
 import { IconTarget, IconTable, IconMap, IconSearch, IconSend } from '../components/ui/Icons.jsx';
 import { useLeads } from '../hooks/useLeads.js';
 import { useDiscovery } from '../hooks/useDiscovery.js';
 import { useAuth } from '../hooks/useAuth.js';
-import useStore from '../store/index.js';
-
-const BLANK_FILTERS = {
-  search: '',
-  source: '',
-  websiteStatus: '',
-  scoreLabel: '',
-  pipelineStatus: '',
-  hasEmail: false,
-};
+import { useFullAudit } from '../hooks/useFullAudit.js';
+import useStore, { BLANK_FILTERS } from '../store/index.js';
 
 export default function Dashboard() {
   const {
@@ -30,7 +25,9 @@ export default function Dashboard() {
     stats,
     total,
     loading,
+    loadingMore,
     fetchLeads,
+    loadMoreLeads,
     fetchStats,
     syncLead,
     patchLead,
@@ -41,20 +38,31 @@ export default function Dashboard() {
   const user = useStore(s => s.user);
   const view = useStore(s => s.view);
   const setView = useStore(s => s.setView);
+  const waConnected = useStore(s => s.waConnected);
+  const setWaConnected = useStore(s => s.setWaConnected);
+  const searchOpen = useStore(s => s.searchOpen);
+  const setSearchOpen = useStore(s => s.setSearchOpen);
+  const filters = useStore(s => s.filters);
+  const setFilters = useStore(s => s.setFilters);
+  const resetFilters = useStore(s => s.resetFilters);
 
   const [outreachLead, setOutreachLead] = useState(null);
   const [showAutoOutreach, setShowAutoOutreach] = useState(false);
-  const [waConnected, setWaConnected] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(true);
+  const [showSenderModal, setShowSenderModal] = useState(false);
   const [searchRefreshKey, setSearchRefreshKey] = useState(0);
-  const [filters, setFilters] = useState(BLANK_FILTERS);
 
-  const loadAllLeads = () => fetchLeads({ limit: 200 });
+  const loadAllLeads = useCallback(() => fetchLeads({ limit: 200 }), [fetchLeads]);
+
+  const refreshWorkspace = useCallback(async () => {
+    await Promise.all([loadAllLeads(), fetchStats()]);
+  }, [loadAllLeads, fetchStats]);
+
+  const fullAudit = useFullAudit({ onRefresh: refreshWorkspace });
 
   const { discover, loading: searchLoading } = useDiscovery(async (found) => {
     await loadAllLeads();
     await fetchStats();
-    setFilters(BLANK_FILTERS);
+    resetFilters();
     if (found?.length > 0) setSearchOpen(false);
   });
 
@@ -64,7 +72,7 @@ export default function Dashboard() {
   }, [fetchLeads, fetchStats]);
 
   const filteredLeads = useMemo(() => {
-    const q = filters.search.trim().toLowerCase();
+    const q = (filters.search || '').trim().toLowerCase();
     return leads.filter(l => {
       if (filters.source && (l.source || 'google_maps') !== filters.source) return false;
       if (filters.websiteStatus && l.websiteStatus !== filters.websiteStatus) return false;
@@ -91,6 +99,16 @@ export default function Dashboard() {
     await patchLead(id, { pipelineStatus });
     fetchStats();
   };
+
+  const senderName = (user?.senderName || user?.name || '').trim();
+  const isFiltered = Boolean(
+    (filters.search || '').trim() ||
+    filters.source ||
+    filters.websiteStatus ||
+    filters.scoreLabel ||
+    filters.pipelineStatus ||
+    filters.hasEmail
+  );
 
   const autoOutreachCount = leads.filter(
     l => ['NO_WEBSITE', 'BROKEN'].includes(l.websiteStatus) && l.phone && l.pipelineStatus === 'NEW'
@@ -153,9 +171,24 @@ export default function Dashboard() {
 
           <WhatsAppConnect onStatusChange={setWaConnected} />
 
-          <span className="text-xs text-slate-400 font-mono hidden xl:inline px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.05]">
-            {user?.email}
-          </span>
+          <button
+            type="button"
+            onClick={() => setShowSenderModal(true)}
+            title={user?.email ? `Signed in as ${user.email} — edit outreach sender name` : 'Set outreach sender name'}
+            className={`inline-flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-xl border transition-colors ${
+              user?.senderNameConfirmed && senderName
+                ? 'bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-200 border-emerald-500/25'
+                : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border-amber-500/35'
+            }`}
+          >
+            <span className="font-medium">Sender: {senderName || 'Set Name'}</span>
+            {user?.email && (
+              <span className="text-[11px] text-slate-400 font-mono hidden xl:inline border-l border-white/10 pl-2">
+                {user.email}
+              </span>
+            )}
+          </button>
+
           <Button size="sm" variant="ghost" onClick={handleLogout}>
             Logout
           </Button>
@@ -174,7 +207,7 @@ export default function Dashboard() {
             onSwarmComplete={async () => {
               await loadAllLeads();
               await fetchStats();
-              setFilters(BLANK_FILTERS);
+              resetFilters();
             }}
           />
           <SavedSearches
@@ -209,10 +242,49 @@ export default function Dashboard() {
           <LeadFilters
             filters={filters}
             onChange={setFilters}
-            onReset={() => setFilters(BLANK_FILTERS)}
+            onReset={resetFilters}
             totalCount={leads.length}
             filteredCount={filteredLeads.length}
           />
+        )}
+
+        {/* Full Audit Live Banner */}
+        <FullAuditBanner
+          status={fullAudit.status}
+          language={fullAudit.language}
+          onLanguageChange={fullAudit.setLanguage}
+          onStop={fullAudit.stop}
+          onDismiss={fullAudit.dismiss}
+          stopping={fullAudit.stopping}
+          show={fullAudit.showBanner}
+        />
+
+        {/* Pagination / Load Remaining Leads Bar when DB exceeds loaded page count */}
+        {total > leads.length && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0b1c15] border border-amber-500/25 rounded-2xl px-4 py-2.5 text-xs">
+            <span className="text-slate-300">
+              Loaded <strong className="text-white font-mono">{leads.length}</strong> of{' '}
+              <strong className="text-emerald-300 font-mono">{total}</strong> leads. Load more so filters, map, and exports see everything.
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={loadingMore}
+                onClick={() => loadMoreLeads(false)}
+              >
+                {loadingMore ? <Spinner size={3} /> : 'Load Next 200'}
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={loadingMore}
+                onClick={() => loadMoreLeads(true)}
+              >
+                {loadingMore ? <><Spinner size={3} className="text-white" /> Loading…</> : `Load All (${total})`}
+              </Button>
+            </div>
+          </div>
         )}
 
         {/* Content View */}
@@ -227,6 +299,14 @@ export default function Dashboard() {
             onOpenOutreach={lead => setOutreachLead(lead)}
             onDeleteAll={removeAllLeads}
             onDeleteSelected={removeSelectedLeads}
+            isFiltered={isFiltered}
+            totalLeadsCount={total || leads.length}
+            onFullAudit={payload => fullAudit.start({ ...payload, senderName: senderName || undefined })}
+            fullAuditStatus={fullAudit.status}
+            onStopFullAudit={fullAudit.stop}
+            auditLanguage={fullAudit.language}
+            onAuditLanguageChange={fullAudit.setLanguage}
+            senderName={senderName}
           />
         )}
       </main>
@@ -243,6 +323,12 @@ export default function Dashboard() {
         open={showAutoOutreach}
         onClose={() => { setShowAutoOutreach(false); loadAllLeads(); fetchStats(); }}
         waConnected={waConnected}
+      />
+
+      <SenderNameModal
+        open={showSenderModal}
+        onClose={() => setShowSenderModal(false)}
+        user={user}
       />
     </div>
   );

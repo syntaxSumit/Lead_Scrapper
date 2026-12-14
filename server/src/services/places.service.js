@@ -9,6 +9,26 @@ const { sanitizeHttpUrl } = require('../utils/safeHttp');
 
 const PLACES_BASE = 'https://places.googleapis.com/v1';
 
+// Shared per-user lock so discovery search and niche swarm cannot race on Lead collection
+const activeUserSearchLocks = new Map();
+
+function tryAcquireSearchLock(userId, jobType) {
+  const key = String(userId);
+  const existing = activeUserSearchLocks.get(key);
+  if (existing) {
+    return { ok: false, activeType: existing };
+  }
+  activeUserSearchLocks.set(key, jobType);
+  return { ok: true };
+}
+
+function releaseSearchLock(userId, jobType) {
+  const key = String(userId);
+  if (activeUserSearchLocks.get(key) === jobType) {
+    activeUserSearchLocks.delete(key);
+  }
+}
+
 // Map friendly category names → Google Places types
 const CATEGORY_TYPE_MAP = {
   salon:        'hair_salon',
@@ -48,7 +68,7 @@ function extractCountryFromAddress(address) {
   return last;
 }
 
-function buildFullLocation(location, state) {
+function buildFullLocation(location, state, country) {
   const locParts = [];
   if (location && String(location).trim()) locParts.push(String(location).trim());
   if (state && String(state).trim()) {
@@ -57,7 +77,14 @@ function buildFullLocation(location, state) {
       locParts.push(cleanState);
     }
   }
-  return { effectiveCountry: undefined, fullLocation: locParts.join(', ') };
+  const effectiveCountry = country && String(country).trim() ? String(country).trim() : undefined;
+  if (effectiveCountry) {
+    const joinedSoFar = locParts.join(', ').toLowerCase();
+    if (!joinedSoFar.includes(effectiveCountry.toLowerCase())) {
+      locParts.push(effectiveCountry);
+    }
+  }
+  return { effectiveCountry, fullLocation: locParts.join(', ') };
 }
 
 async function fetchGooglePlacesCandidates({
@@ -98,6 +125,13 @@ async function fetchGooglePlacesCandidates({
 
   const isNearby = Number.isFinite(lat) && Number.isFinite(lng);
   const clampedRadius = Math.min(Math.max(1, parseFloat(radius) || 50000), 50000);
+  const cleanFullLoc = fullLocation && String(fullLocation).trim() ? String(fullLocation).trim() : '';
+  const cleanCountry = country && String(country).trim() ? String(country).trim() : '';
+  const queryLocation = cleanCountry && (!cleanFullLoc || !cleanFullLoc.toLowerCase().includes(cleanCountry.toLowerCase()))
+    ? (cleanFullLoc ? `${cleanFullLoc}, ${cleanCountry}` : cleanCountry)
+    : cleanFullLoc;
+  const searchSubject = category || query;
+  const textQuery = queryLocation ? `${searchSubject} in ${queryLocation}` : searchSubject;
   const candidates = [];
   let pageToken = null;
   let iteration = 0;
@@ -122,7 +156,7 @@ async function fetchGooglePlacesCandidates({
         }
       : isNearby
       ? {
-          textQuery: category || query,
+          textQuery,
           locationBias: {
             circle: { center: { latitude: lat, longitude: lng }, radius: clampedRadius },
           },
@@ -130,7 +164,7 @@ async function fetchGooglePlacesCandidates({
           ...(pageToken ? { pageToken } : {}),
         }
       : {
-          textQuery: fullLocation ? `${category || query} in ${fullLocation}` : (category || query),
+          textQuery,
           maxResultCount: 20,
           ...(pageToken ? { pageToken } : {}),
         };
@@ -165,7 +199,7 @@ async function fetchGooglePlacesCandidates({
         name: p.displayName?.text || 'Unknown',
         category: category || query,
         address: p.formattedAddress,
-        country: extractCountryFromAddress(p.formattedAddress),
+        country: cleanCountry || extractCountryFromAddress(p.formattedAddress) || undefined,
         phone: p.internationalPhoneNumber || p.nationalPhoneNumber,
         rating: p.rating,
         reviewCount: p.userRatingCount,
@@ -273,7 +307,7 @@ async function searchPlaces({
         }
       : isNearby
       ? {
-          textQuery: category || query,
+          textQuery: fullLocation ? `${category || query} in ${fullLocation}` : (category || query),
           locationBias: {
             circle: { center: { latitude: lat, longitude: lng }, radius: parseFloat(radius || 50000) },
           },
@@ -360,23 +394,21 @@ async function searchPlaces({
     places.push(...fallbackCandidates.slice(0, needed));
   }
 
-  // 2. Archive all existing leads into SeenPlace so they are permanently remembered
-  if (existingLeads.length > 0) {
-    const archiveOps = existingLeads.map(l => ({
-      updateOne: {
-        filter: { userId, place_id: l.place_id },
-        update: { $setOnInsert: { userId, place_id: l.place_id, name: l.name } },
-        upsert: true,
-      },
-    }));
-    await SeenPlace.bulkWrite(archiveOps);
-  }
-
-  // 3. Delete previous leads from the active Lead table (fresh search replace)
-  await Lead.deleteMany({ userId });
-
-  // 4. If new unique places were discovered, register & save them
+  // 2. Archive and replace existing leads only when new places were discovered
   if (places.length > 0) {
+    if (existingLeads.length > 0) {
+      const archiveOps = existingLeads.map(l => ({
+        updateOne: {
+          filter: { userId, place_id: l.place_id },
+          update: { $setOnInsert: { userId, place_id: l.place_id, name: l.name } },
+          upsert: true,
+        },
+      }));
+      await SeenPlace.bulkWrite(archiveOps);
+    }
+
+    await Lead.deleteMany({ userId });
+
     // Record new places in SeenPlace
     const newSeenOps = places.map(p => ({
       updateOne: {
@@ -436,4 +468,10 @@ async function searchPlaces({
     .lean();
 }
 
-module.exports = { searchPlaces, fetchGooglePlacesCandidates, buildFullLocation };
+module.exports = {
+  searchPlaces,
+  fetchGooglePlacesCandidates,
+  buildFullLocation,
+  tryAcquireSearchLock,
+  releaseSearchLock,
+};

@@ -1,4 +1,7 @@
 import api from './axios';
 
-export const generateOutreach = (id, language) =>
-  api.post(`/outreach/${id}/generate`, { language });
+export const generateOutreach = (id, language, senderName) =>
+  api.post(`/outreach/${id}/generate`, {
+    language,
+    ...(senderName ? { senderName } : {}),
+  });

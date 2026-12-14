@@ -83,6 +83,7 @@ export default function SwarmLauncher({ onSwarmComplete }) {
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const pollSeqRef = useRef(0);
+  const timerIdRef = useRef(null);
   const onSwarmCompleteRef = useRef(onSwarmComplete);
 
   useEffect(() => {
@@ -143,14 +144,14 @@ export default function SwarmLauncher({ onSwarmComplete }) {
   }
 
   async function fetchSwarmStatus({ allowCompletion = false } = {}) {
-    if (inFlightRef.current) return;
+    if (inFlightRef.current) return null;
     inFlightRef.current = true;
     const reqSeq = ++pollSeqRef.current;
     try {
       const { data } = await getNicheSwarmStatus();
-      if (!mountedRef.current || reqSeq !== pollSeqRef.current) return;
+      if (!mountedRef.current || reqSeq !== pollSeqRef.current) return null;
       const next = data?.state ?? data;
-      if (!next) return;
+      if (!next) return null;
 
       setStatus(next);
 
@@ -162,13 +163,15 @@ export default function SwarmLauncher({ onSwarmComplete }) {
           toast.error(next.error);
         } else {
           toast.success(`Swarm finished! Found ${totalFound} top-reviewed no-website leads`);
+          onSwarmCompleteRef.current?.(next);
         }
-        onSwarmCompleteRef.current?.(next);
       } else if (next.running) {
         wasRunningRef.current = true;
       }
+      return next;
     } catch {
       // Silent retry on transient polling failure
+      return null;
     } finally {
       inFlightRef.current = false;
     }
@@ -179,25 +182,31 @@ export default function SwarmLauncher({ onSwarmComplete }) {
     fetchSwarmStatus({ allowCompletion: false });
     return () => {
       mountedRef.current = false;
+      if (timerIdRef.current) {
+        clearTimeout(timerIdRef.current);
+        timerIdRef.current = null;
+      }
     };
   }, []);
 
   useEffect(() => {
     if (!status?.running) return undefined;
     let cancelled = false;
-    let timerId = null;
 
     const tick = async () => {
-      await fetchSwarmStatus({ allowCompletion: true });
-      if (!cancelled && mountedRef.current) {
-        timerId = setTimeout(tick, POLL_INTERVAL_MS);
+      const next = await fetchSwarmStatus({ allowCompletion: true });
+      if (!cancelled && mountedRef.current && next?.running) {
+        timerIdRef.current = setTimeout(tick, POLL_INTERVAL_MS);
       }
     };
 
-    timerId = setTimeout(tick, POLL_INTERVAL_MS);
+    timerIdRef.current = setTimeout(tick, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      if (timerId) clearTimeout(timerId);
+      if (timerIdRef.current) {
+        clearTimeout(timerIdRef.current);
+        timerIdRef.current = null;
+      }
     };
   }, [status?.running]);
 
@@ -271,8 +280,9 @@ export default function SwarmLauncher({ onSwarmComplete }) {
               {(selectedNiches.length > 0 || customNiches.trim()) && (
                 <button
                   type="button"
+                  disabled={isRunning}
                   onClick={() => { setSelectedNiches([]); setCustomNiches(''); }}
-                  className="text-slate-400 hover:text-emerald-300 transition-colors"
+                  className="text-slate-400 hover:text-emerald-300 transition-colors disabled:opacity-50"
                 >
                   Clear
                 </button>
@@ -383,11 +393,11 @@ export default function SwarmLauncher({ onSwarmComplete }) {
           >
             {isRunning ? (
               <>
-                <Spinner size={4} /> Swarm Running ({completedNiches}/{totalNiches})…
+                <Spinner size={4} className="text-white" /> Swarm Running ({completedNiches}/{totalNiches})…
               </>
             ) : launching ? (
               <>
-                <Spinner size={4} /> Launching Swarm…
+                <Spinner size={4} className="text-white" /> Launching Swarm…
               </>
             ) : (
               <>

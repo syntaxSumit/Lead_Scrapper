@@ -29,6 +29,10 @@ async function sendSingle(req, res, next) {
     if (typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ error: 'Message text is required' });
     }
+    const trimmedMsg = message.trim();
+    if (trimmedMsg.length > 2000) {
+      return res.status(400).json({ error: 'Message cannot exceed 2000 characters' });
+    }
     if (!leadId || !mongoose.isValidObjectId(leadId)) {
       return res.status(400).json({ error: 'Valid leadId is required' });
     }
@@ -39,7 +43,6 @@ async function sendSingle(req, res, next) {
     const targetPhone = (typeof phone === 'string' && phone.trim()) ? phone.trim() : lead.phone;
     if (!targetPhone) return res.status(400).json({ error: 'Phone number is required' });
 
-    const trimmedMsg = message.trim().slice(0, 2000);
     let result;
     try {
       result = await wa.sendMessage(req.user._id, targetPhone, trimmedMsg);

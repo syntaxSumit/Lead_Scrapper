@@ -35,10 +35,11 @@ const analysisSchema = new mongoose.Schema({
 }, { _id: false });
 
 const outreachSchema = new mongoose.Schema({
-  whatsapp:  String,
+  whatsapp:     String,
   emailSubject: String,
   emailBody:    String,
   callScript:   String,
+  senderName:   String,
   language:  { type: String, enum: ['hinglish', 'hindi', 'english'], default: 'hinglish' },
   generatedAt: Date,
 }, { _id: false });
@@ -61,6 +62,7 @@ const pitchPlaybookSchema = new mongoose.Schema({
   followUps:        [{ _id: false, day: Number, channel: String, message: String }],
   avoid:            [String],
   firstMessage:     String,
+  senderName:       String,
   language:  { type: String, enum: ['hinglish', 'hindi', 'english'], default: 'hinglish' },
   generatedAt: Date,
 }, { _id: false });
@@ -106,7 +108,7 @@ const leadSchema = new mongoose.Schema({
   },
   sourceUrl:    String,
   intentSignal: String,
-  userId:      { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
+  userId:      { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
 }, { timestamps: true });
 
 leadSchema.index({ leadScore: -1 });

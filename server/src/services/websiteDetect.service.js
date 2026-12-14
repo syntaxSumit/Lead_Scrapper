@@ -1,8 +1,43 @@
 const { safeGet } = require('../utils/safeHttp');
 
-const SOCIAL_RE = /facebook\.com|fb\.com|instagram\.com|twitter\.com|x\.com|linktr\.ee|linktree\.com|wa\.me|whatsapp\.com|youtube\.com|linkedin\.com|justdial\.com|indiamart\.com|sulekha\.com|yelp\.com/i;
+const SOCIAL_DOMAINS = [
+  'facebook.com',
+  'fb.com',
+  'instagram.com',
+  'twitter.com',
+  'x.com',
+  'linktr.ee',
+  'linktree.com',
+  'wa.me',
+  'whatsapp.com',
+  'youtube.com',
+  'youtu.be',
+  'linkedin.com',
+  'justdial.com',
+  'indiamart.com',
+  'sulekha.com',
+  'yelp.com',
+];
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const IGNORED_EMAIL_RE = /\.(png|jpe?g|gif|svg|webp|css|js)$|@(example\.com|sentry\.io|wixpress\.com|w3\.org|schema\.org)/i;
+
+function getHostname(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    return new URL(withProto).hostname.toLowerCase().replace(/\.+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+function isSocialOrDirectoryUrl(rawUrl) {
+  const hostname = getHostname(rawUrl);
+  if (!hostname) return false;
+  return SOCIAL_DOMAINS.some(domain => hostname === domain || hostname.endsWith(`.${domain}`));
+}
 
 function extractEmail(html) {
   if (!html || typeof html !== 'string') return null;
@@ -18,7 +53,7 @@ function extractEmail(html) {
 
 async function detectWebsiteInfo(url) {
   if (!url) return { status: 'NO_WEBSITE', email: null };
-  if (SOCIAL_RE.test(url)) return { status: 'SOCIAL_ONLY', email: null };
+  if (isSocialOrDirectoryUrl(url)) return { status: 'SOCIAL_ONLY', email: null };
 
   try {
     // shortcut: 4s fast SSRF-safe probe; prevents search stalls & internal network access
@@ -49,4 +84,4 @@ async function detectWebsiteStatus(url) {
   return status;
 }
 
-module.exports = { detectWebsiteStatus, detectWebsiteInfo, extractEmail };
+module.exports = { detectWebsiteStatus, detectWebsiteInfo, extractEmail, isSocialOrDirectoryUrl, getHostname };

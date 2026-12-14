@@ -4,6 +4,7 @@ const cheerio = require('cheerio');
 const crypto = require('crypto');
 const { externalApiQueue } = require('../../middleware/rateLimit');
 const { sanitizeHttpUrl } = require('../../utils/safeHttp');
+const { isSocialOrDirectoryUrl, getHostname } = require('../websiteDetect.service');
 
 const DDG_HTML_URL = 'https://html.duckduckgo.com/html/';
 const DDG_LITE_URL = 'https://lite.duckduckgo.com/lite/';
@@ -11,7 +12,12 @@ const DDG_URLS = [DDG_HTML_URL, DDG_LITE_URL];
 const ipv4Agent = new https.Agent({ family: 4 });
 const PHONE_RE = /(?:\+?\d{1,3}[\s-]?)?(?:\(?\d{3,5}\)?[\s-]?)?\d{3,5}[\s-]?\d{4,5}/g;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
-const DIRECTORY_OR_SOCIAL_RE = /instagram\.com|facebook\.com|fb\.com|justdial\.com|indiamart\.com|sulekha\.com|yelp\.com|yellowpages\.|linktr\.ee|wa\.me|linkedin\.com/i;
+
+function isDirectoryOrSocialUrl(rawUrl) {
+  if (isSocialOrDirectoryUrl(rawUrl)) return true;
+  const host = getHostname(rawUrl);
+  return Boolean(host && /(^|\.)yellowpages\.[a-z]{2,}(\.[a-z]{2,})?$/i.test(host));
+}
 
 function decodeDdgHref(href) {
   if (!href) return null;
@@ -55,13 +61,18 @@ function extractEmailFromSnippet(text) {
   return m ? m[0].toLowerCase() : undefined;
 }
 
+function hostMatches(host, domain) {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
 function detectSourceLabel(url) {
-  if (/instagram\.com/i.test(url)) return 'Instagram page';
-  if (/facebook\.com|fb\.com/i.test(url)) return 'Facebook page';
-  if (/justdial\.com/i.test(url)) return 'Justdial listing';
-  if (/indiamart\.com/i.test(url)) return 'IndiaMART listing';
-  if (/sulekha\.com/i.test(url)) return 'Sulekha listing';
-  if (/yelp\.com/i.test(url)) return 'Yelp listing';
+  const host = getHostname(url);
+  if (hostMatches(host, 'instagram.com')) return 'Instagram page';
+  if (hostMatches(host, 'facebook.com') || hostMatches(host, 'fb.com')) return 'Facebook page';
+  if (hostMatches(host, 'justdial.com')) return 'Justdial listing';
+  if (hostMatches(host, 'indiamart.com')) return 'IndiaMART listing';
+  if (hostMatches(host, 'sulekha.com')) return 'Sulekha listing';
+  if (hostMatches(host, 'yelp.com')) return 'Yelp listing';
   return 'Public web listing';
 }
 
@@ -232,7 +243,7 @@ async function fetchWebSocialCandidates({ category, query, fullLocation, country
       const combinedText = `${r.rawTitle} ${r.snippet}`;
       const phone = extractPhoneFromSnippet(combinedText);
       const email = extractEmailFromSnippet(combinedText);
-      const isSocialOrDirectory = DIRECTORY_OR_SOCIAL_RE.test(r.url);
+      const isSocialOrDirectory = isDirectoryOrSocialUrl(r.url);
       const idHash = crypto.createHash('sha1').update(r.url).digest('hex').slice(0, 16);
 
       candidates.push({

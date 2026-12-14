@@ -8,9 +8,12 @@ const SIZE_CLASSES = {
 
 export default function Spinner({ size = 5, className = '' }) {
   const sizeCls = SIZE_CLASSES[size] || 'w-5 h-5';
+  const hasColor = /\btext-/.test(className);
+  const colorCls = hasColor ? '' : 'text-emerald-400';
+
   return (
     <svg
-      className={`animate-spin ${sizeCls} text-emerald-400 ${className}`}
+      className={`animate-spin ${sizeCls} ${colorCls} ${className}`.trim()}
       fill="none"
       viewBox="0 0 24 24"
       aria-hidden="true"

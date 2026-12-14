@@ -70,11 +70,15 @@ app.use(mongoSanitize());
 
 app.use('/api/', apiLimiter);
 app.get('/api/places/swarm/status', pollingLimiter);
+app.get('/api/analyze/full-audit/status', pollingLimiter);
 app.get('/api/whatsapp/status', pollingLimiter);
 app.get('/api/whatsapp/campaign/status', pollingLimiter);
 app.post('/api/places/search', expensiveLimiter);
 app.post('/api/places/swarm/start', expensiveLimiter);
-app.use('/api/analyze', expensiveLimiter);
+app.post('/api/analyze/full-audit/start', expensiveLimiter);
+app.post('/api/analyze/:id', expensiveLimiter);
+app.post('/api/analyze/:id/pitch', expensiveLimiter);
+app.post('/api/outreach/:id/generate', expensiveLimiter);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/places', placesRoutes);

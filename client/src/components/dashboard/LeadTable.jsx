@@ -20,8 +20,10 @@ import { analyzeLead } from '../../api/analyze.js';
 import toast from 'react-hot-toast';
 
 function SortableTh({ k, sortKey, sortDir, onSort, children }) {
+  const ariaSort = sortKey === k ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none';
   return (
     <th
+      aria-sort={ariaSort}
       className="px-3.5 py-3 text-left text-xs font-semibold text-slate-300 uppercase tracking-wider cursor-pointer hover:text-emerald-300 select-none whitespace-nowrap"
       onClick={() => onSort(k)}
     >
@@ -44,6 +46,12 @@ const STAGE_STYLE = {
   LOST:      'bg-rose-950/60 text-rose-200 border-rose-500/40',
 };
 
+const AUDIT_LANGS = [
+  { value: 'english', label: 'English' },
+  { value: 'hinglish', label: 'Hinglish' },
+  { value: 'hindi', label: 'Hindi' },
+];
+
 export default function LeadTable({
   leads,
   loading,
@@ -52,6 +60,14 @@ export default function LeadTable({
   onOpenOutreach,
   onDeleteAll,
   onDeleteSelected,
+  isFiltered = false,
+  totalLeadsCount = 0,
+  onFullAudit,
+  fullAuditStatus,
+  onStopFullAudit,
+  auditLanguage = 'english',
+  onAuditLanguageChange,
+  senderName = '',
 }) {
   const navigate = useNavigate();
   const mountedRef = useRef(true);
@@ -60,6 +76,8 @@ export default function LeadTable({
   const [isDeleting, setIsDeleting]   = useState(false);
   const [sortKey, setSortKey]         = useState('leadScore');
   const [sortDir, setSortDir]         = useState('desc');
+
+  const fullAuditRunning = Boolean(fullAuditStatus?.running);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -105,10 +123,30 @@ export default function LeadTable({
     return sortDir === 'asc' ? cmp : -cmp;
   }), [leads, sortKey, sortDir]);
 
-  async function handleDeleteAll() {
-    if (!onDeleteAll || leads.length === 0) return;
+  async function handleClearList() {
+    if (leads.length === 0 || fullAuditRunning) return;
+
+    if (isFiltered && onDeleteSelected) {
+      const count = leads.length;
+      const confirmed = window.confirm(
+        `Are you sure you want to delete ONLY the ${count} filtered lead${count > 1 ? 's' : ''}? Other leads will remain untouched.`
+      );
+      if (!confirmed) return;
+
+      setIsDeleting(true);
+      try {
+        await onDeleteSelected(leads.map(l => l._id));
+        setSelected(new Set());
+      } finally {
+        if (mountedRef.current) setIsDeleting(false);
+      }
+      return;
+    }
+
+    if (!onDeleteAll) return;
+    const count = totalLeadsCount || leads.length;
     const confirmed = window.confirm(
-      `Are you sure you want to delete ALL ${leads.length} lead${leads.length > 1 ? 's' : ''}? This cannot be undone.`
+      `Are you sure you want to delete ALL ${count} lead${count > 1 ? 's' : ''}? This cannot be undone.`
     );
     if (!confirmed) return;
 
@@ -117,12 +155,12 @@ export default function LeadTable({
       await onDeleteAll();
       setSelected(new Set());
     } finally {
-      setIsDeleting(false);
+      if (mountedRef.current) setIsDeleting(false);
     }
   }
 
   async function handleDeleteSelected() {
-    if (!onDeleteSelected || selected.size === 0) return;
+    if (!onDeleteSelected || selected.size === 0 || fullAuditRunning) return;
     const count = selected.size;
     const confirmed = window.confirm(
       `Are you sure you want to delete ${count} selected lead${count > 1 ? 's' : ''}?`
@@ -134,18 +172,47 @@ export default function LeadTable({
       await onDeleteSelected(Array.from(selected));
       setSelected(new Set());
     } finally {
-      setIsDeleting(false);
+      if (mountedRef.current) setIsDeleting(false);
     }
+  }
+
+  function handleFullAuditClick() {
+    if (!onFullAudit || leads.length === 0 || isDeleting || fullAuditRunning) return;
+
+    const allAudited = leads.every(
+      l => l.analysis?.analyzedAt && !l.analysis?.error && l.pitchPlaybook?.firstMessage
+    );
+
+    if (allAudited) {
+      const confirmed = window.confirm(
+        `All ${leads.length} visible lead${leads.length > 1 ? 's' : ''} already have a completed audit and pitch. Re-audit all of them?`
+      );
+      if (!confirmed) return;
+    }
+
+    onFullAudit({
+      language: auditLanguage,
+      skipAudited: !allAudited,
+      leadIds: isFiltered ? leads.map(l => l._id) : undefined,
+    });
   }
 
   async function handleAnalyze(e, id) {
     e.stopPropagation();
     setAnalyzingIds(prev => new Set(prev).add(id));
     try {
-      const { data } = await analyzeLead(id);
+      const { data } = await analyzeLead(id, auditLanguage, senderName || undefined);
       if (!mountedRef.current) return;
       onLeadUpdate?.(data);
-      toast.success('Audit & English Pitch ready!');
+
+      if (data?.analysis?.error) {
+        toast.error(`Audit incomplete: ${data.analysis.error}`);
+      } else if (data?.pitchPlaybook?.firstMessage) {
+        const langLabel = auditLanguage.charAt(0).toUpperCase() + auditLanguage.slice(1);
+        toast.success(`Audit & ${langLabel} Pitch ready!`);
+      } else {
+        toast.success('Website audit complete (pitch unavailable)');
+      }
       navigate(`/leads/${id}`);
     } catch (err) {
       if (mountedRef.current) toast.error(err.response?.data?.error || 'Analysis failed');
@@ -167,7 +234,7 @@ export default function LeadTable({
   return (
     <div>
       {/* Bulk Action Bar */}
-      {(selected.size > 0 || leads.length > 0) && (
+      {(selected.size > 0 || leads.length > 0 || fullAuditRunning) && (
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3 px-1">
           <div className="flex flex-wrap items-center gap-2">
             {selected.size > 0 ? (
@@ -186,7 +253,7 @@ export default function LeadTable({
                   size="sm"
                   variant="danger"
                   onClick={handleDeleteSelected}
-                  disabled={isDeleting}
+                  disabled={isDeleting || fullAuditRunning}
                 >
                   <IconTrash className="w-3.5 h-3.5" /> Delete ({selected.size})
                 </Button>
@@ -194,7 +261,7 @@ export default function LeadTable({
                   Clear
                 </Button>
               </>
-            ) : (
+            ) : leads.length > 0 ? (
               <Button
                 size="sm"
                 variant="secondary"
@@ -203,20 +270,76 @@ export default function LeadTable({
               >
                 <IconDownload className="w-3.5 h-3.5" /> Export All ({leads.length})
               </Button>
-            )}
+            ) : null}
           </div>
 
-          {leads.length > 0 && onDeleteAll && (
-            <Button
-              size="sm"
-              variant="danger"
-              onClick={handleDeleteAll}
-              disabled={isDeleting}
-              className="!py-1.5 text-xs"
-            >
-              <IconTrash className="w-3.5 h-3.5" /> Clear List
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onFullAudit && (leads.length > 0 || fullAuditRunning) && (
+              <div className="flex items-center gap-1.5">
+                {!fullAuditRunning && onAuditLanguageChange && (
+                  <select
+                    value={auditLanguage}
+                    onChange={e => onAuditLanguageChange(e.target.value)}
+                    aria-label="Full Audit pitch language"
+                    className="bg-[#0b1c15] text-slate-200 border border-emerald-500/20 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                  >
+                    {AUDIT_LANGS.map(l => (
+                      <option key={l.value} value={l.value} className="bg-[#0b1f17] text-slate-100">
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={handleFullAuditClick}
+                  disabled={leads.length === 0 || isDeleting || fullAuditRunning}
+                  className="!py-1.5 text-xs"
+                  title={isFiltered ? `Audit & build pitches for ${leads.length} filtered leads` : 'Audit & build pitches for all leads'}
+                >
+                  {fullAuditRunning ? (
+                    <>
+                      <Spinner size={3} className="text-white" />
+                      <span>Auditing ({fullAuditStatus?.completed ?? 0}/{fullAuditStatus?.total ?? 0})</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconSparkles className="w-3.5 h-3.5" />
+                      <span>Full Audit{isFiltered ? ` (${leads.length})` : ''}</span>
+                    </>
+                  )}
+                </Button>
+
+                {fullAuditRunning && onStopFullAudit && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={onStopFullAudit}
+                    disabled={Boolean(fullAuditStatus?.stopRequested)}
+                    className="!py-1.5 text-xs"
+                  >
+                    {fullAuditStatus?.stopRequested ? 'Stopping…' : 'Stop'}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {leads.length > 0 && (onDeleteAll || (isFiltered && onDeleteSelected)) && (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={handleClearList}
+                disabled={isDeleting || fullAuditRunning}
+                className="!py-1.5 text-xs"
+                title={isFiltered ? `Delete only the ${leads.length} filtered leads` : 'Delete all leads'}
+              >
+                <IconTrash className="w-3.5 h-3.5" />
+                <span>{isFiltered ? `Clear List (${leads.length})` : 'Clear List'}</span>
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -261,7 +384,7 @@ export default function LeadTable({
               const safeWebsiteUrl = safeHttpUrl(lead.websiteUrl);
               const safeSourceUrl = safeHttpUrl(lead.sourceUrl) || safeHttpUrl(lead.mapsUrl);
               const fallbackMapsUrl =
-                lead.lat != null && lead.lng != null
+                Number.isFinite(lead.lat) && Number.isFinite(lead.lng)
                   ? `https://www.google.com/maps/search/?api=1&query=${lead.lat},${lead.lng}`
                   : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
                       lead.name + ' ' + (lead.address || '')
@@ -269,6 +392,9 @@ export default function LeadTable({
               const externalHref = safeSourceUrl || fallbackMapsUrl;
               const rawWa = lead.phone ? waLink(lead.phone, lead.outreach?.whatsapp || '') : '#';
               const isRowAnalyzing = analyzingIds.has(lead._id);
+              const hasValidAudit = Boolean(lead.analysis?.analyzedAt && !lead.analysis?.error && lead.analysis?.overallScore != null);
+              const hasAuditError = Boolean(lead.analysis?.error);
+              const hasPitchReady = Boolean(lead.pitchPlaybook?.firstMessage);
 
               return (
               <tr
@@ -355,6 +481,25 @@ export default function LeadTable({
                     <span className="font-mono font-bold text-sm tracking-tight text-slate-100">{lead.leadScore}</span>
                     <Badge className={scoreBg(lead.scoreLabel)}>{lead.scoreLabel}</Badge>
                   </div>
+                  {(hasValidAudit || hasAuditError || hasPitchReady) && (
+                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                      {hasValidAudit && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
+                          Audit {lead.analysis.overallScore}/100
+                        </span>
+                      )}
+                      {hasAuditError && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/25" title={lead.analysis.error}>
+                          Audit err
+                        </span>
+                      )}
+                      {hasPitchReady && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-200 border border-teal-500/35">
+                          Pitch Ready
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </td>
 
                 <td className="px-3.5 py-3.5 text-slate-300 text-xs font-medium whitespace-nowrap">
@@ -399,11 +544,11 @@ export default function LeadTable({
                       variant="secondary"
                       onClick={e => handleAnalyze(e, lead._id)}
                       disabled={isRowAnalyzing}
-                      aria-label="Run AI audit"
-                      title="AI Audit & Pitch Playbook"
+                      aria-label={hasPitchReady ? 'Re-run AI audit' : 'Run AI audit'}
+                      title={hasPitchReady ? 'Re-run AI Audit & Pitch (click row to view pitch)' : 'AI Audit & Pitch Playbook'}
                       className="!px-2.5 !py-1.5"
                     >
-                      {isRowAnalyzing ? <Spinner size={3} /> : <><IconSparkles className="w-3.5 h-3.5 text-emerald-400" /> Audit</>}
+                      {isRowAnalyzing ? <Spinner size={3} /> : <><IconSparkles className="w-3.5 h-3.5 text-emerald-400" /> {hasPitchReady ? 'Re-Audit' : 'Audit'}</>}
                     </Button>
                     {rawWa !== '#' && (
                       <a

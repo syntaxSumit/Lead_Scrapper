@@ -3,12 +3,14 @@ import toast from 'react-hot-toast';
 import Button from '../ui/Button.jsx';
 import Modal from '../ui/Modal.jsx';
 import Spinner from '../ui/Spinner.jsx';
+import useStore from '../../store/index.js';
 import { getWAStatus, connectWA, disconnectWA } from '../../api/whatsapp.js';
 
 export default function WhatsAppConnect({ onStatusChange }) {
   const [status, setStatus] = useState({ connected: false, qr: null, phoneNumber: null, connecting: false });
   const [showModal, setShowModal] = useState(false);
   const [starting, setStarting] = useState(false);
+  const setWaConnected = useStore(s => s.setWaConnected);
 
   const mountedRef = useRef(true);
   const showModalRef = useRef(showModal);
@@ -22,18 +24,24 @@ export default function WhatsAppConnect({ onStatusChange }) {
     onStatusChangeRef.current = onStatusChange;
   }, [onStatusChange]);
 
+  const syncConnected = useCallback((connected) => {
+    const val = Boolean(connected);
+    setWaConnected(val);
+    onStatusChangeRef.current?.(val);
+  }, [setWaConnected]);
+
   const fetchStatus = useCallback(async () => {
     try {
       const { data } = await getWAStatus();
       if (!mountedRef.current) return;
       setStatus(data);
-      onStatusChangeRef.current?.(Boolean(data.connected));
+      syncConnected(data.connected);
       if (data.connected && showModalRef.current) {
         toast.success(`WhatsApp connected (${data.phoneNumber})`);
         setShowModal(false);
       }
     } catch { /* silent */ }
-  }, []);
+  }, [syncConnected]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -41,9 +49,11 @@ export default function WhatsAppConnect({ onStatusChange }) {
     return () => { mountedRef.current = false; };
   }, [fetchStatus]);
 
+  // Fast 2s poll while waiting for QR scan; slow 10s poll while connected so disconnects reflect live
   useEffect(() => {
-    if (!showModal || status.connected) return undefined;
-    const timer = setInterval(fetchStatus, 2000);
+    if (!showModal && !status.connected) return undefined;
+    const intervalMs = showModal && !status.connected ? 2000 : 10000;
+    const timer = setInterval(fetchStatus, intervalMs);
     return () => clearInterval(timer);
   }, [showModal, status.connected, fetchStatus]);
 
@@ -55,7 +65,7 @@ export default function WhatsAppConnect({ onStatusChange }) {
       if (!mountedRef.current) return;
       if (data) {
         setStatus(data);
-        onStatusChangeRef.current?.(Boolean(data.connected));
+        syncConnected(data.connected);
         if (data.connected) {
           toast.success(`WhatsApp connected (${data.phoneNumber})`);
           setShowModal(false);
@@ -75,7 +85,7 @@ export default function WhatsAppConnect({ onStatusChange }) {
       await disconnectWA();
       if (!mountedRef.current) return;
       setStatus({ connected: false, qr: null, phoneNumber: null, connecting: false });
-      onStatusChangeRef.current?.(false);
+      syncConnected(false);
       toast.success('WhatsApp disconnected');
     } catch {
       if (mountedRef.current) toast.error('Disconnect failed');

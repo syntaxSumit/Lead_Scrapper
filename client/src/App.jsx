@@ -1,13 +1,47 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import useStore from './store';
+import { getMe } from './api/auth.js';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import LeadDetail from './pages/LeadDetail.jsx';
+import SenderNameModal from './components/auth/SenderNameModal.jsx';
 
 function ProtectedRoute({ children }) {
   const token = useStore(s => s.token);
-  return token ? children : <Navigate to="/login" replace />;
+  const user = useStore(s => s.user);
+  const setUser = useStore(s => s.setUser);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    let cancelled = false;
+    getMe()
+      .then(({ data }) => {
+        if (cancelled) return;
+        const nextUser = data?.user || data;
+        if (nextUser?._id || nextUser?.email) {
+          setUser(nextUser);
+        }
+      })
+      .catch(() => {
+        // 401 is handled by axios interceptor; keep persisted session on transient network error
+      });
+    return () => { cancelled = true; };
+  }, [token, setUser]);
+
+  if (!token) return <Navigate to="/login" replace />;
+
+  return (
+    <>
+      {children}
+      <SenderNameModal
+        open={Boolean(user && !user.senderNameConfirmed)}
+        blocking
+        user={user}
+      />
+    </>
+  );
 }
 
 export default function App() {
@@ -19,9 +53,9 @@ export default function App() {
         <Toaster
           position="top-right"
           toastOptions={{
-            style: { background: '#1a1a24', color: '#f8fafc', border: '1px solid #2a2a3a' },
-            success: { iconTheme: { primary: '#22c55e', secondary: '#1a1a24' } },
-            error:   { iconTheme: { primary: '#ef4444', secondary: '#1a1a24' } },
+            style: { background: '#0d221a', color: '#f8fafc', border: '1px solid rgba(52, 211, 153, 0.25)' },
+            success: { iconTheme: { primary: '#22c55e', secondary: '#0d221a' } },
+            error:   { iconTheme: { primary: '#ef4444', secondary: '#0d221a' } },
           }}
         />
         <Routes>

@@ -119,13 +119,21 @@ async function fetchRedditCandidates({ category, query, fullLocation, country, l
       const body = (post.selftext || '').trim();
       const fullText = `${title}\n${body}`;
 
-      if (!title || SELLER_POST_RE.test(title)) continue;
+      if (!title || SELLER_POST_RE.test(title) || SELLER_POST_RE.test(body)) continue;
       if (!BUYER_INTENT_RE.test(fullText)) continue;
 
       const emailMatch = fullText.match(EMAIL_RE);
-      const urlMatch = body.match(URL_RE);
-      const rawMentionedUrl = urlMatch && !/reddit\.com|redd\.it/i.test(urlMatch[0]) ? urlMatch[0] : null;
-      const mentionedUrl = sanitizeHttpUrl(rawMentionedUrl);
+      const urlMatches = body.match(new RegExp(URL_RE.source, 'gi')) || [];
+      let mentionedUrl = null;
+      for (const rawMatch of urlMatches) {
+        const cleaned = rawMatch.replace(/[.,;:!?'"]+$/g, '');
+        if (!cleaned || /reddit\.com|redd\.it/i.test(cleaned)) continue;
+        const candidateUrl = sanitizeHttpUrl(cleaned);
+        if (candidateUrl) {
+          mentionedUrl = candidateUrl;
+          break;
+        }
+      }
       const postUrl = sanitizeHttpUrl(`https://www.reddit.com${post.permalink}`);
 
       candidates.push({
