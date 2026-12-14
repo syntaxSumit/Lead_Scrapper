@@ -178,6 +178,176 @@ async function testAIServiceFixes() {
         assert.deepStrictEqual(fbOut, { fallback: 'gateway' });
       }
     );
+
+    // 4. isVertexFallbackEligible covers 404, 5xx, and publisher model / access messages
+    for (const status of [401, 403, 404, 429, 500, 502, 503, 504]) {
+      assert.strictEqual(aiService.isVertexFallbackEligible({ status }), true, `Status ${status} must be fallback eligible`);
+    }
+    assert.strictEqual(aiService.isVertexFallbackEligible({ status: 400, message: 'Bad Request' }), false);
+    assert.strictEqual(
+      aiService.isVertexFallbackEligible(new Error('Publisher model `projects/p/locations/global/publishers/google/models/gemini-2.5-flash` was not found or your project does not have access to it.')),
+      true
+    );
+    assert.strictEqual(aiService.isVertexFallbackEligible(new Error('Vertex AI API not enabled')), true);
+
+    // 5. VERTEX_DISABLED=true skips Vertex even when googleAuth is set
+    await withEnv(
+      { VERTEX_DISABLED: 'true', AI_GATEWAY_URL: '', AI_API_KEY: '', GEMINI_API_KEY: 'gem-secret', GEMINI_MODEL: undefined },
+      async () => {
+        let vertexTouched = false;
+        aiService._setVertexForTest({
+          projectId: 'proj-test',
+          auth: { getClient: async () => { vertexTouched = true; return { getAccessToken: async () => ({ token: 'v' }) }; } },
+        });
+        axios.post = async () => {
+          vertexTouched = true;
+          throw new Error('Should not call axios');
+        };
+        GoogleGenerativeAI.prototype.getGenerativeModel = function ({ model }) {
+          return {
+            generateContent: async () => ({ response: { text: () => JSON.stringify({ disabledOk: true, model }) } }),
+          };
+        };
+        const out = await aiService.generateJSON({ prompt: 'test' });
+        assert.strictEqual(vertexTouched, false, 'VERTEX_DISABLED=true must skip Vertex');
+        assert.deepStrictEqual(out, { disabledOk: true, model: 'gemini-2.5-flash' });
+      }
+    );
+
+    // 6. Vertex 404 region fallback (global -> us-central1) & model fallback (gemini-2.5-flash -> gemini-2.0-flash), respecting explicit VERTEX_LOCATION / modelName
+    const makeValidAuth = () => ({
+      getClient: async () => ({ getAccessToken: async () => ({ token: 'v-token' }) }),
+    });
+    const make404 = (msg = 'Publisher model not found') => {
+      const err = new Error(msg);
+      err.response = { status: 404, data: { error: { message: msg } } };
+      return err;
+    };
+
+    await withEnv(
+      {
+        VERTEX_DISABLED: undefined,
+        VERTEX_LOCATION: undefined,
+        VERTEX_MODEL: undefined,
+        GEMINI_MODEL: undefined,
+        AI_GATEWAY_URL: '',
+        AI_API_KEY: '',
+        GEMINI_API_KEY: 'gem-secret',
+      },
+      async () => {
+        // 6a. global 404 -> us-central1 200 on gemini-2.5-flash
+        aiService._setVertexForTest({ projectId: 'proj-test', auth: makeValidAuth() });
+        const urlsA = [];
+        axios.post = async (url) => {
+          urlsA.push(url);
+          if (url.includes('/locations/global/')) throw make404();
+          return { data: { candidates: [{ content: { parts: [{ text: '{"regionFallback":"us-central1"}' }] } }] } };
+        };
+        const resA = await aiService.generateJSON({ prompt: 'test' });
+        assert.deepStrictEqual(resA, { regionFallback: 'us-central1' });
+        assert.strictEqual(urlsA.length, 2);
+        assert.ok(urlsA[0].includes('/locations/global/publishers/google/models/gemini-2.5-flash:'));
+        assert.ok(urlsA[1].includes('/locations/us-central1/publishers/google/models/gemini-2.5-flash:'));
+
+        // 6b. gemini-2.5-flash 404s in both global & us-central1 -> falls back to gemini-2.0-flash in global
+        aiService._setVertexForTest({ projectId: 'proj-test', auth: makeValidAuth() });
+        const urlsB = [];
+        axios.post = async (url) => {
+          urlsB.push(url);
+          if (url.includes('gemini-2.5-flash')) throw make404();
+          return { data: { candidates: [{ content: { parts: [{ text: '{"modelFallback":"gemini-2.0-flash"}' }] } }] } };
+        };
+        const resB = await aiService.generateJSON({ prompt: 'test' });
+        assert.deepStrictEqual(resB, { modelFallback: 'gemini-2.0-flash' });
+        assert.strictEqual(urlsB.length, 3);
+        assert.ok(urlsB[2].includes('/locations/global/publishers/google/models/gemini-2.0-flash:'));
+
+        // 6c. Explicit VERTEX_LOCATION tries only that location; explicit modelName tries only that model, then falls back to Direct Gemini (which retries 2.0-flash on 404 when unforced, but NOT when modelName is forced)
+        await withEnv({ VERTEX_LOCATION: 'europe-west1' }, async () => {
+          aiService._setVertexForTest({ projectId: 'proj-test', auth: makeValidAuth() });
+          const urlsC = [];
+          axios.post = async (url) => {
+            urlsC.push(url);
+            throw make404();
+          };
+          const directModels = [];
+          GoogleGenerativeAI.prototype.getGenerativeModel = function ({ model }) {
+            directModels.push(model);
+            return {
+              generateContent: async () => {
+                if (model !== 'gemini-2.0-flash') {
+                  const e = new Error('404 models/gemini-2.5-flash is not found');
+                  e.status = 404;
+                  throw e;
+                }
+                return { response: { text: () => '{"via":"directGemini20"}' } };
+              },
+            };
+          };
+          const resC = await aiService.generateJSON({ prompt: 'test' });
+          assert.deepStrictEqual(resC, { via: 'directGemini20' });
+          assert.strictEqual(urlsC.length, 2, 'Explicit VERTEX_LOCATION should only try that single location across 2 models');
+          assert.ok(urlsC.every(u => u.includes('/locations/europe-west1/')));
+          assert.deepStrictEqual(directModels, ['gemini-2.5-flash', 'gemini-2.0-flash'], 'Direct Gemini should retry once with gemini-2.0-flash on 404');
+
+          // Forced modelName must try only [modelName] in Vertex and must NOT retry gemini-2.0-flash in Direct Gemini
+          aiService._setVertexForTest({ projectId: 'proj-test', auth: makeValidAuth() });
+          const forcedVertexUrls = [];
+          const forcedDirectModels = [];
+          axios.post = async (url) => {
+            forcedVertexUrls.push(url);
+            throw make404();
+          };
+          GoogleGenerativeAI.prototype.getGenerativeModel = function ({ model }) {
+            forcedDirectModels.push(model);
+            return {
+              generateContent: async () => {
+                const e = new Error(`404 ${model} not found`);
+                e.status = 404;
+                throw e;
+              },
+            };
+          };
+          await assert.rejects(
+            () => aiService.generateJSON({ prompt: 'test', modelName: 'gemini-custom-test' }),
+            /404/
+          );
+          assert.strictEqual(forcedVertexUrls.length, 1);
+          assert.ok(forcedVertexUrls[0].includes('models/gemini-custom-test:'));
+          assert.deepStrictEqual(forcedDirectModels, ['gemini-custom-test']);
+        });
+
+        // 6d. Transient Vertex 503 falls back WITHOUT engaging permanent cooldown; permanent 404 DOES engage cooldown
+        aiService._setVertexForTest({ projectId: 'proj-test', auth: makeValidAuth() });
+        let vertex503Calls = 0;
+        axios.post = async () => {
+          vertex503Calls += 1;
+          const err = new Error('Service Unavailable');
+          err.response = { status: 503 };
+          throw err;
+        };
+        GoogleGenerativeAI.prototype.getGenerativeModel = function () {
+          return {
+            generateContent: async () => ({ response: { text: () => '{"via":"geminiAfter503"}' } }),
+          };
+        };
+        await aiService.generateJSON({ prompt: 't1', retryOptions: { maxAttempts: 1 } });
+        await aiService.generateJSON({ prompt: 't2', retryOptions: { maxAttempts: 1 } });
+        assert.strictEqual(vertex503Calls, 2, 'Transient 503 must not trigger 5-minute Vertex cooldown');
+
+        // Permanent 404 triggers cooldown so 2nd & 3rd calls skip Vertex completely
+        let vertex404Calls = 0;
+        axios.post = async () => {
+          vertex404Calls += 1;
+          throw make404();
+        };
+        await aiService.generateJSON({ prompt: 'c1' });
+        assert.strictEqual(vertex404Calls, 4, 'First call tries 2 models x 2 regions before falling back');
+        await aiService.generateJSON({ prompt: 'c2' });
+        await aiService.generateJSON({ prompt: 'c3' });
+        assert.strictEqual(vertex404Calls, 4, 'Cooldown must skip dead Vertex on subsequent calls');
+      }
+    );
   } finally {
     aiService._setVertexForTest({ auth: null, projectId: null });
     axios.post = origPost;
@@ -796,6 +966,97 @@ async function testFullAuditWorkflowAndRates() {
       assert.strictEqual(stoppedDone.running, false);
       assert.strictEqual(stoppedDone.stopRequested, true);
       assert.ok(stoppedDone.completed < 6, `Expected stop to halt remaining leads, completed=${stoppedDone.completed}`);
+
+      // 3b. Batch full audit with dead Vertex (404) falls back to Direct Gemini and skips repeated Vertex calls via cooldown
+      const origGetModel = GoogleGenerativeAI.prototype.getGenerativeModel;
+      try {
+        await withEnv(
+          {
+            VERTEX_DISABLED: undefined,
+            VERTEX_LOCATION: undefined,
+            VERTEX_MODEL: undefined,
+            GEMINI_MODEL: undefined,
+            AI_GATEWAY_URL: '',
+            AI_API_KEY: '',
+            GEMINI_API_KEY: 'gem-batch-secret',
+          },
+          async () => {
+            const batchUser = new mongoose.Types.ObjectId();
+            const batchLeads = Array.from({ length: 4 }, (_, i) => ({
+              _id: new mongoose.Types.ObjectId(),
+              userId: batchUser,
+              name: `Batch Lead ${i}`,
+              websiteStatus: 'NO_WEBSITE',
+            }));
+            let vertexHits = 0;
+            let geminiHits = 0;
+
+            aiService._setVertexForTest({
+              projectId: 'proj-batch',
+              auth: { getClient: async () => ({ getAccessToken: async () => ({ token: 'v-tok' }) }) },
+            });
+            axios.post = async () => {
+              vertexHits += 1;
+              const err = new Error('Publisher model `projects/proj-batch/locations/global/publishers/google/models/gemini-2.5-flash` was not found or your project does not have access to it.');
+              err.response = { status: 404, data: { error: { message: err.message } } };
+              throw err;
+            };
+            GoogleGenerativeAI.prototype.getGenerativeModel = function () {
+              return {
+                generateContent: async () => {
+                  geminiHits += 1;
+                  return {
+                    response: {
+                      text: () => JSON.stringify({
+                        overallScore: 0,
+                        strengths: ['Reviews'],
+                        weaknesses: ['No site'],
+                        designImpression: 'None',
+                        seoIssues: [],
+                        conversionIssues: [],
+                        quickWins: [],
+                        suggestedPitchAngle: 'Build site',
+                        callerIntro: "I'm Karan from https://make4yu.com",
+                        summary: 'Pitch',
+                        temperature: 'hot',
+                        decisionMaker: 'Owner',
+                        bestChannel: 'WhatsApp',
+                        bestTime: 'Morning',
+                        openingHook: "Hello! I'm Karan",
+                        talkingPoints: [{ issue: 'No site', impact: 'Lost leads', solution: 'Build', proofLine: '2 samples' }],
+                        valueProposition: '2 free samples',
+                        objections: [{ objection: 'Cost', response: 'Free samples' }],
+                        closingAsk: 'Can I send?',
+                        followUps: [{ day: 0, channel: 'WhatsApp', message: "I'm Karan checking in" }],
+                        avoid: [],
+                        firstMessage: "Hello! I'm Karan from https://make4yu.com",
+                      }),
+                    },
+                  };
+                },
+              };
+            };
+            Lead.find = () => ({ sort: () => ({ lean: async () => batchLeads }) });
+            Lead.findOneAndUpdate = async (filter, update) => ({ _id: filter._id, ...update.$set });
+
+            await fullAuditService.startFullAudit({
+              userId: batchUser,
+              senderName: 'Karan',
+              includePageSpeed: false,
+              paceMs: 40,
+            });
+            const batchDone = await waitForFullAuditDone(batchUser);
+            assert.strictEqual(batchDone.succeeded, 4);
+            assert.strictEqual(batchDone.pitched, 4);
+            assert.strictEqual(batchDone.failed, 0);
+            assert.strictEqual(geminiHits, 8, '4 leads x (audit + pitch) = 8 Direct Gemini calls');
+            assert.strictEqual(vertexHits, 4, `Expected only 1 failed Vertex cycle (4 calls), got ${vertexHits}`);
+          }
+        );
+      } finally {
+        aiService._setVertexForTest({ auth: null, projectId: null });
+        GoogleGenerativeAI.prototype.getGenerativeModel = origGetModel;
+      }
 
       // 4. Express HTTP route order + rate limiter test
       const token = jwt.sign({ id: user1.toString() }, process.env.JWT_SECRET, { algorithm: 'HS256' });

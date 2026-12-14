@@ -44,8 +44,12 @@ if (fs.existsSync(keyPath)) {
 }
 
 const DEFAULT_VERTEX_MODEL = 'gemini-2.5-flash';
+const FALLBACK_GEMINI_MODEL = 'gemini-2.0-flash';
+const VERTEX_COOLDOWN_MS = 5 * 60 * 1000;
 const RETRY_BASE_DELAY_MS = 400;
 const RETRY_JITTER_MS = 200;
+
+let vertexCooldownUntil = 0;
 
 /**
  * Universal AI Caller
@@ -99,11 +103,24 @@ function isRetryableAIError(err) {
 
 function isVertexFallbackEligible(err) {
   const status = err?.response?.status ?? err?.status ?? err?.statusCode;
-  if (status === 401 || status === 403 || status === 429) {
+  if ([401, 403, 404, 429, 500, 502, 503, 504].includes(status)) {
     return true;
   }
   const msg = String(err?.message || '');
-  return /\b(401|403|429)\b|auth|token|credential|permission|quota|rate.?limit|billing|resource.?exhausted|invalid_grant|unauthorized|forbidden/i.test(msg);
+  return /\b(401|403|404|429|500|502|503|504)\b|auth|token|credential|permission|quota|rate.?limit|billing|resource.?exhausted|invalid_grant|unauthorized|forbidden|not found|does not have access|not enabled|publisher model/i.test(msg);
+}
+
+function isPermanentVertexError(err) {
+  const status = err?.response?.status ?? err?.status ?? err?.statusCode;
+  if (status === 401 || status === 403 || status === 404) {
+    return true;
+  }
+  if (status != null) {
+    return false;
+  }
+  return /\b(401|403|404)\b|not found|does not have access|not enabled|publisher model|unauthorized|forbidden|invalid_grant/i.test(
+    String(err?.message || '')
+  );
 }
 
 async function withRetry(fn, { maxAttempts = 3, baseDelayMs = RETRY_BASE_DELAY_MS, jitterMs = RETRY_JITTER_MS, label = 'AI' } = {}) {
@@ -185,24 +202,23 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const selectedModel = modelName || process.env.GEMINI_MODEL || DEFAULT_VERTEX_MODEL;
+  const explicitModel = typeof modelName === 'string' ? modelName.trim() : '';
+  const selectedModel = explicitModel || (process.env.GEMINI_MODEL || '').trim() || DEFAULT_VERTEX_MODEL;
 
-  const modelOptions = {
-    model: selectedModel,
-    generationConfig: {
-      responseMimeType: 'application/json',
-      temperature,
-    },
-  };
+  const fetchText = (targetModel) => {
+    const modelOptions = {
+      model: targetModel,
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature,
+      },
+    };
+    if (systemPrompt) {
+      modelOptions.systemInstruction = systemPrompt;
+    }
+    const model = genAI.getGenerativeModel(modelOptions);
 
-  if (systemPrompt) {
-    modelOptions.systemInstruction = systemPrompt;
-  }
-
-  const model = genAI.getGenerativeModel(modelOptions);
-
-  try {
-    const text = await withRetry(async () => {
+    return withRetry(async () => {
       let timeoutHandle;
       try {
         const result = await Promise.race([
@@ -216,6 +232,22 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
         clearTimeout(timeoutHandle);
       }
     }, { label: 'Gemini API', ...retryOptions });
+  };
+
+  try {
+    let text;
+    try {
+      text = await fetchText(selectedModel);
+    } catch (err) {
+      const status = err?.response?.status ?? err?.status ?? err?.statusCode;
+      const isNotFound = status === 404 || /\b404\b|not found/i.test(String(err?.message || ''));
+      if (isNotFound && !explicitModel && selectedModel !== FALLBACK_GEMINI_MODEL) {
+        console.warn(`[Gemini API] Model ${selectedModel} not found, retrying with ${FALLBACK_GEMINI_MODEL}`);
+        text = await fetchText(FALLBACK_GEMINI_MODEL);
+      } else {
+        throw err;
+      }
+    }
     return cleanJSONResponse(text);
   } catch (err) {
     console.error('[Gemini API Error]:', err.message);
@@ -244,9 +276,13 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
     throw err;
   }
 
-  const primary = modelName || process.env.VERTEX_MODEL || process.env.GEMINI_MODEL || DEFAULT_VERTEX_MODEL;
-  const candidates = modelName ? [primary] : [...new Set([primary, DEFAULT_VERTEX_MODEL])];
-  const location = process.env.VERTEX_LOCATION || 'global';
+  const explicitModel = typeof modelName === 'string' ? modelName.trim() : '';
+  const primary = explicitModel || (process.env.VERTEX_MODEL || '').trim() || (process.env.GEMINI_MODEL || '').trim() || DEFAULT_VERTEX_MODEL;
+  const candidates = explicitModel
+    ? [explicitModel]
+    : [...new Set([primary, DEFAULT_VERTEX_MODEL, FALLBACK_GEMINI_MODEL])];
+  const explicitLocation = (process.env.VERTEX_LOCATION || '').trim();
+  const locations = explicitLocation ? [explicitLocation] : ['global', 'us-central1'];
 
   const body = {
     contents: [
@@ -268,38 +304,42 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
   }
 
   let lastErr;
-  for (let i = 0; i < candidates.length; i++) {
-    const selectedModel = candidates[i];
-    const url = buildVertexUrl(googleProjectId, location, selectedModel);
-    try {
-      const response = await withRetry(
-        () =>
-          axios.post(url, body, {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              'Content-Type': 'application/json',
-            },
-            timeout: 60000,
-          }),
-        { label: `Vertex AI (${selectedModel})`, ...retryOptions }
-      );
+  for (let m = 0; m < candidates.length; m++) {
+    const selectedModel = candidates[m];
+    for (let l = 0; l < locations.length; l++) {
+      const location = locations[l];
+      const url = buildVertexUrl(googleProjectId, location, selectedModel);
+      try {
+        const response = await withRetry(
+          () =>
+            axios.post(url, body, {
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              timeout: 60000,
+            }),
+          { label: `Vertex AI (${selectedModel})`, ...retryOptions }
+        );
 
-      const content = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!content) {
-        throw new Error('Google Cloud Vertex AI returned empty response');
+        const content = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!content) {
+          throw new Error('Google Cloud Vertex AI returned empty response');
+        }
+        return cleanJSONResponse(content);
+      } catch (err) {
+        lastErr = err;
+        const status = err.response?.status ?? err.status ?? err.statusCode;
+        const upstreamMsg = err.response?.data?.error?.message || err.message;
+        console.error(`[Vertex AI Error] (${selectedModel}@${location}):`, upstreamMsg);
+        const hasMoreAttempts = m < candidates.length - 1 || l < locations.length - 1;
+        if (status === 404 && hasMoreAttempts) continue;
+        const wrapped = new Error(`Vertex AI (${selectedModel}): ${upstreamMsg}`);
+        wrapped.status = status;
+        wrapped.code = err.code;
+        wrapped.response = err.response;
+        throw wrapped;
       }
-      return cleanJSONResponse(content);
-    } catch (err) {
-      lastErr = err;
-      const status = err.response?.status ?? err.status;
-      const upstreamMsg = err.response?.data?.error?.message || err.message;
-      console.error(`[Vertex AI Error] (${selectedModel}):`, upstreamMsg);
-      if (status === 404 && i < candidates.length - 1) continue;
-      const wrapped = new Error(`Vertex AI (${selectedModel}): ${upstreamMsg}`);
-      wrapped.status = status;
-      wrapped.code = err.code;
-      wrapped.response = err.response;
-      throw wrapped;
     }
   }
   throw lastErr;
@@ -308,19 +348,29 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
 /**
  * Main export: generateJSON
  * Automatically chooses:
- * 1. Google Cloud Vertex AI (with fallback to Gateway/Direct Gemini on auth/quota error)
+ * 1. Google Cloud Vertex AI (with fallback to Gateway/Direct Gemini on auth/quota/not-found error)
  * 2. Gateway or Direct Gemini
  */
 async function generateJSON({ prompt, systemPrompt, modelName, temperature = 0.3, retryOptions } = {}) {
   const gatewayUrl = (process.env.AI_GATEWAY_URL || '').trim();
   const hasGateway = Boolean(gatewayUrl && (process.env.AI_API_KEY || '').trim());
   const hasDirectGemini = Boolean((process.env.GEMINI_API_KEY || '').trim());
+  const hasFallback = hasGateway || hasDirectGemini;
+  const vertexDisabled = (process.env.VERTEX_DISABLED || '').trim() === 'true';
 
-  if (googleAuth) {
+  if (googleAuth && !vertexDisabled) {
+    if (hasFallback && Date.now() < vertexCooldownUntil) {
+      return hasGateway
+        ? callAIGateway({ prompt, systemPrompt, modelName, temperature, retryOptions })
+        : callDirectGemini({ prompt, systemPrompt, modelName, temperature, retryOptions });
+    }
     try {
       return await callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperature, retryOptions });
     } catch (err) {
-      if (isVertexFallbackEligible(err) && (hasGateway || hasDirectGemini)) {
+      if (isVertexFallbackEligible(err) && hasFallback) {
+        if (isPermanentVertexError(err)) {
+          vertexCooldownUntil = Date.now() + VERTEX_COOLDOWN_MS;
+        }
         const target = hasGateway ? 'AI Gateway' : 'Direct Gemini';
         console.warn(`[AI] Vertex AI failed (${err.message}), falling back to ${target}`);
         if (hasGateway) {
@@ -342,6 +392,7 @@ async function generateJSON({ prompt, systemPrompt, modelName, temperature = 0.3
 function _setVertexForTest({ auth, projectId } = {}) {
   googleAuth = auth ?? null;
   googleProjectId = projectId ?? null;
+  vertexCooldownUntil = 0;
 }
 
 module.exports = {
@@ -349,5 +400,6 @@ module.exports = {
   buildVertexUrl,
   cleanJSONResponse,
   isRetryableAIError,
+  isVertexFallbackEligible,
   _setVertexForTest,
 };
