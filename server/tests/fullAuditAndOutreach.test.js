@@ -121,7 +121,7 @@ async function testAIServiceFixes() {
       }
     );
 
-    // 3. Vertex default model gemini-2.5-flash, !token?.token check, retry on 429, fallback to Gateway on 403/quota
+    // 3. Vertex default model gemini-3.5-flash, !token?.token check, retry on 429, fallback to Gateway on 403/quota
     await withEnv(
       { AI_GATEWAY_URL: 'https://gateway.example/v1', AI_API_KEY: 'gw-key', GEMINI_API_KEY: '' },
       async () => {
@@ -154,7 +154,7 @@ async function testAIServiceFixes() {
         });
         assert.deepStrictEqual(out, { vertexOk: true });
         assert.strictEqual(attempts, 3, 'Should retry transient 429 twice and succeed on 3rd attempt');
-        assert.ok(urlsHit[0].includes('models/gemini-2.5-flash:generateContent'), 'Default Vertex model must be gemini-2.5-flash');
+        assert.ok(urlsHit[0].includes('models/gemini-3.5-flash:generateContent'), 'Default Vertex model must be gemini-3.5-flash');
 
         // Empty token -> auth error -> fallback to AI Gateway
         aiService._setVertexForTest({
@@ -214,7 +214,7 @@ async function testAIServiceFixes() {
       }
     );
 
-    // 6. Vertex 404 region fallback (global -> us-central1) & model fallback (gemini-2.5-flash -> gemini-2.0-flash), respecting explicit VERTEX_LOCATION / modelName
+    // 6. Vertex 404 region fallback (global -> us-central1) & model fallback (gemini-3.5-flash -> gemini-3-flash-preview -> gemini-2.5-flash), respecting explicit VERTEX_LOCATION / modelName
     const makeValidAuth = () => ({
       getClient: async () => ({ getAccessToken: async () => ({ token: 'v-token' }) }),
     });
@@ -235,7 +235,7 @@ async function testAIServiceFixes() {
         GEMINI_API_KEY: 'gem-secret',
       },
       async () => {
-        // 6a. global 404 -> us-central1 200 on gemini-2.5-flash
+        // 6a. global 404 -> us-central1 200 on gemini-3.5-flash
         aiService._setVertexForTest({ projectId: 'proj-test', auth: makeValidAuth() });
         const urlsA = [];
         axios.post = async (url) => {
@@ -246,21 +246,21 @@ async function testAIServiceFixes() {
         const resA = await aiService.generateJSON({ prompt: 'test' });
         assert.deepStrictEqual(resA, { regionFallback: 'us-central1' });
         assert.strictEqual(urlsA.length, 2);
-        assert.ok(urlsA[0].includes('/locations/global/publishers/google/models/gemini-2.5-flash:'));
-        assert.ok(urlsA[1].includes('/locations/us-central1/publishers/google/models/gemini-2.5-flash:'));
+        assert.ok(urlsA[0].includes('/locations/global/publishers/google/models/gemini-3.5-flash:'));
+        assert.ok(urlsA[1].includes('/locations/us-central1/publishers/google/models/gemini-3.5-flash:'));
 
-        // 6b. gemini-2.5-flash 404s in both global & us-central1 -> falls back to gemini-2.0-flash in global
+        // 6b. gemini-3.5-flash 404s in both global & us-central1 -> falls back to gemini-3-flash-preview in global
         aiService._setVertexForTest({ projectId: 'proj-test', auth: makeValidAuth() });
         const urlsB = [];
         axios.post = async (url) => {
           urlsB.push(url);
-          if (url.includes('gemini-2.5-flash')) throw make404();
-          return { data: { candidates: [{ content: { parts: [{ text: '{"modelFallback":"gemini-2.0-flash"}' }] } }] } };
+          if (url.includes('gemini-3.5-flash')) throw make404();
+          return { data: { candidates: [{ content: { parts: [{ text: '{"modelFallback":"gemini-3-flash-preview"}' }] } }] } };
         };
         const resB = await aiService.generateJSON({ prompt: 'test' });
-        assert.deepStrictEqual(resB, { modelFallback: 'gemini-2.0-flash' });
+        assert.deepStrictEqual(resB, { modelFallback: 'gemini-3-flash-preview' });
         assert.strictEqual(urlsB.length, 3);
-        assert.ok(urlsB[2].includes('/locations/global/publishers/google/models/gemini-2.0-flash:'));
+        assert.ok(urlsB[2].includes('/locations/global/publishers/google/models/gemini-3-flash-preview:'));
 
         // 6c. Explicit VERTEX_LOCATION tries only that location; explicit modelName tries only that model, then falls back to Direct Gemini (which retries 2.0-flash on 404 when unforced, but NOT when modelName is forced)
         await withEnv({ VERTEX_LOCATION: 'europe-west1' }, async () => {
@@ -286,7 +286,7 @@ async function testAIServiceFixes() {
           };
           const resC = await aiService.generateJSON({ prompt: 'test' });
           assert.deepStrictEqual(resC, { via: 'directGemini20' });
-          assert.strictEqual(urlsC.length, 2, 'Explicit VERTEX_LOCATION should only try that single location across 2 models');
+          assert.strictEqual(urlsC.length, 3, 'Explicit VERTEX_LOCATION should only try that single location across 3 models');
           assert.ok(urlsC.every(u => u.includes('/locations/europe-west1/')));
           assert.deepStrictEqual(directModels, ['gemini-2.5-flash', 'gemini-2.0-flash'], 'Direct Gemini should retry once with gemini-2.0-flash on 404');
 
@@ -342,10 +342,10 @@ async function testAIServiceFixes() {
           throw make404();
         };
         await aiService.generateJSON({ prompt: 'c1' });
-        assert.strictEqual(vertex404Calls, 4, 'First call tries 2 models x 2 regions before falling back');
+        assert.strictEqual(vertex404Calls, 6, 'First call tries 3 models x 2 regions before falling back');
         await aiService.generateJSON({ prompt: 'c2' });
         await aiService.generateJSON({ prompt: 'c3' });
-        assert.strictEqual(vertex404Calls, 4, 'Cooldown must skip dead Vertex on subsequent calls');
+        assert.strictEqual(vertex404Calls, 6, 'Cooldown must skip dead Vertex on subsequent calls');
       }
     );
   } finally {
@@ -1050,7 +1050,7 @@ async function testFullAuditWorkflowAndRates() {
             assert.strictEqual(batchDone.pitched, 4);
             assert.strictEqual(batchDone.failed, 0);
             assert.strictEqual(geminiHits, 8, '4 leads x (audit + pitch) = 8 Direct Gemini calls');
-            assert.strictEqual(vertexHits, 4, `Expected only 1 failed Vertex cycle (4 calls), got ${vertexHits}`);
+            assert.strictEqual(vertexHits, 6, `Expected only 1 failed Vertex cycle (6 calls), got ${vertexHits}`);
           }
         );
       } finally {

@@ -43,7 +43,8 @@ if (fs.existsSync(keyPath)) {
   }
 }
 
-const DEFAULT_VERTEX_MODEL = 'gemini-2.5-flash';
+const DEFAULT_VERTEX_MODEL = 'gemini-3.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const FALLBACK_GEMINI_MODEL = 'gemini-2.0-flash';
 const VERTEX_COOLDOWN_MS = 5 * 60 * 1000;
 const RETRY_BASE_DELAY_MS = 400;
@@ -203,7 +204,7 @@ async function callDirectGemini({ prompt, systemPrompt, modelName, temperature =
 
   const genAI = new GoogleGenerativeAI(apiKey);
   const explicitModel = typeof modelName === 'string' ? modelName.trim() : '';
-  const selectedModel = explicitModel || (process.env.GEMINI_MODEL || '').trim() || DEFAULT_VERTEX_MODEL;
+  const selectedModel = explicitModel || (process.env.GEMINI_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
 
   const fetchText = (targetModel) => {
     const modelOptions = {
@@ -280,7 +281,7 @@ async function callGoogleCloudVertex({ prompt, systemPrompt, modelName, temperat
   const primary = explicitModel || (process.env.VERTEX_MODEL || '').trim() || (process.env.GEMINI_MODEL || '').trim() || DEFAULT_VERTEX_MODEL;
   const candidates = explicitModel
     ? [explicitModel]
-    : [...new Set([primary, DEFAULT_VERTEX_MODEL, FALLBACK_GEMINI_MODEL])];
+    : [...new Set([primary, 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash'])];
   const explicitLocation = (process.env.VERTEX_LOCATION || '').trim();
   const locations = explicitLocation ? [explicitLocation] : ['global', 'us-central1'];
 
