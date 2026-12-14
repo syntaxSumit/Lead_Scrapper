@@ -1,5 +1,6 @@
 const pLimit = require('p-limit');
 const Lead = require('../models/Lead');
+const { syncLeads } = require('./sampleBuildSync.service');
 const SeenPlace = require('../models/SeenPlace');
 const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
 const { fetchWebSocialCandidates } = require('./sources/webSocial.service');
@@ -305,6 +306,7 @@ async function discoverLeads({
       })),
       { ordered: false }
     );
+    syncLeads(docs);
   }
 
   const leads = await Lead.find({ userId })

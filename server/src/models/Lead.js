@@ -117,4 +117,12 @@ leadSchema.index({ userId: 1, createdAt: -1 });
 // CRIT-03: compound unique index — same place can be saved by different users
 leadSchema.index({ place_id: 1, userId: 1 }, { unique: true });
 
+// Keep the make4yu Sample Builds dashboard up to date (no-op unless SAMPLEBUILD_* env vars are set)
+leadSchema.post('save', function (doc) {
+  require('../services/sampleBuildSync.service').syncLeads(doc);
+});
+leadSchema.post('findOneAndUpdate', function (doc) {
+  if (doc) require('../services/sampleBuildSync.service').syncLeads(doc);
+});
+
 module.exports = mongoose.model('Lead', leadSchema);

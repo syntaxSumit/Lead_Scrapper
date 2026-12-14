@@ -1,6 +1,7 @@
 const axios = require('axios');
 const crypto = require('crypto');
 const Lead = require('../models/Lead');
+const { syncLeads } = require('./sampleBuildSync.service');
 const SeenPlace = require('../models/SeenPlace');
 const { detectWebsiteInfo } = require('./websiteDetect.service');
 const { computeLeadScore } = require('./scoring.service');
@@ -428,6 +429,7 @@ async function searchPlaces({
       },
     }));
     await Lead.bulkWrite(bulkOps);
+    syncLeads(placeDocs);
   }
 
   // Return leads with the HOTTEST leads first (highest leadScore, reviewCount, and rating)

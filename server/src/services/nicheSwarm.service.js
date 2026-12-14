@@ -1,5 +1,6 @@
 const pLimit = require('p-limit');
 const Lead = require('../models/Lead');
+const { syncLeads } = require('./sampleBuildSync.service');
 const SeenPlace = require('../models/SeenPlace');
 const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
 const { detectWebsiteInfo } = require('./websiteDetect.service');
@@ -415,6 +416,7 @@ async function executeNicheSwarm({
         }))
       );
 
+      syncLeads(docs);
       state.totalLeadsSaved = docs.length;
     }
   } catch (err) {

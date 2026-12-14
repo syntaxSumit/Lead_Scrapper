@@ -49,6 +49,21 @@
 
 ---
 
+## 🏗️ make4yu Sample Builds sync
+
+Every lead LeadScout saves (searches, niche swarms, audits, pipeline changes) is also sent to the make4yu
+Sample Builds dashboard at https://samplebuild.make4yu.com, where one tap builds a sample website for it.
+Set these in `server/.env` (or on Render). Leave them empty to turn the sync off.
+
+```env
+SAMPLEBUILD_URL=https://samplebuild.make4yu.com
+SAMPLEBUILD_INGEST_KEY=same value as the INGEST_KEY secret on the samplebuild Worker
+```
+
+The sync is fire-and-forget (`server/src/services/sampleBuildSync.service.js`): it never slows down or breaks a search.
+
+---
+
 ## 🤖 AI Gateway Configuration
 
 LeadScout supports any **OpenAI-compatible AI Gateway** (OpenRouter, Cloudflare AI Gateway, Portkey, LiteLLM, Groq, custom proxies) as well as **direct Google Gemini**.

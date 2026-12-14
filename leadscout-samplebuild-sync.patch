@@ -1,0 +1,168 @@
+diff -ruN a/README.md b/README.md
+--- a/README.md	2026-12-14 00:50:58.312787727 +0530
++++ b/README.md	2026-12-14 00:51:03.744048911 +0530
+@@ -49,6 +49,21 @@
+ 
+ ---
+ 
++## 🏗️ make4yu Sample Builds sync
++
++Every lead LeadScout saves (searches, niche swarms, audits, pipeline changes) is also sent to the make4yu
++Sample Builds dashboard at https://samplebuild.make4yu.com, where one tap builds a sample website for it.
++Set these in `server/.env` (or on Render). Leave them empty to turn the sync off.
++
++```env
++SAMPLEBUILD_URL=https://samplebuild.make4yu.com
++SAMPLEBUILD_INGEST_KEY=same value as the INGEST_KEY secret on the samplebuild Worker
++```
++
++The sync is fire-and-forget (`server/src/services/sampleBuildSync.service.js`): it never slows down or breaks a search.
++
++---
++
+ ## 🤖 AI Gateway Configuration
+ 
+ LeadScout supports any **OpenAI-compatible AI Gateway** (OpenRouter, Cloudflare AI Gateway, Portkey, LiteLLM, Groq, custom proxies) as well as **direct Google Gemini**.
+diff -ruN a/render.yaml b/render.yaml
+--- a/render.yaml	2026-12-14 00:50:58.312821423 +0530
++++ b/render.yaml	2026-12-14 00:51:03.744057543 +0530
+@@ -32,6 +32,10 @@
+         value: https://make4yu.com
+       - key: AGENCY_OFFER
+         value: 2 free sample designs before you pay, live in about 7 days, client edits their own site, live dashboard included.
++      - key: SAMPLEBUILD_URL
++        value: https://samplebuild.make4yu.com
++      - key: SAMPLEBUILD_INGEST_KEY
++        sync: false
+       - key: GCP_PROJECT_ID
+         sync: false
+       - key: GCP_SERVICE_ACCOUNT_KEY
+diff -ruN a/server/src/models/Lead.js b/server/src/models/Lead.js
+--- a/server/src/models/Lead.js	2026-12-14 00:50:58.316441213 +0530
++++ b/server/src/models/Lead.js	2026-12-14 00:51:03.745274856 +0530
+@@ -117,4 +117,12 @@
+ // CRIT-03: compound unique index — same place can be saved by different users
+ leadSchema.index({ place_id: 1, userId: 1 }, { unique: true });
+ 
++// Keep the make4yu Sample Builds dashboard up to date (no-op unless SAMPLEBUILD_* env vars are set)
++leadSchema.post('save', function (doc) {
++  require('../services/sampleBuildSync.service').syncLeads(doc);
++});
++leadSchema.post('findOneAndUpdate', function (doc) {
++  if (doc) require('../services/sampleBuildSync.service').syncLeads(doc);
++});
++
+ module.exports = mongoose.model('Lead', leadSchema);
+diff -ruN a/server/src/services/discovery.service.js b/server/src/services/discovery.service.js
+--- a/server/src/services/discovery.service.js	2026-12-14 00:50:58.317097701 +0530
++++ b/server/src/services/discovery.service.js	2026-12-14 00:51:03.745410812 +0530
+@@ -1,5 +1,6 @@
+ const pLimit = require('p-limit');
+ const Lead = require('../models/Lead');
++const { syncLeads } = require('./sampleBuildSync.service');
+ const SeenPlace = require('../models/SeenPlace');
+ const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
+ const { fetchWebSocialCandidates } = require('./sources/webSocial.service');
+@@ -305,6 +306,7 @@
+       })),
+       { ordered: false }
+     );
++    syncLeads(docs);
+   }
+ 
+   const leads = await Lead.find({ userId })
+diff -ruN a/server/src/services/nicheSwarm.service.js b/server/src/services/nicheSwarm.service.js
+--- a/server/src/services/nicheSwarm.service.js	2026-12-14 00:50:58.317139310 +0530
++++ b/server/src/services/nicheSwarm.service.js	2026-12-14 00:51:03.745421408 +0530
+@@ -1,5 +1,6 @@
+ const pLimit = require('p-limit');
+ const Lead = require('../models/Lead');
++const { syncLeads } = require('./sampleBuildSync.service');
+ const SeenPlace = require('../models/SeenPlace');
+ const { fetchGooglePlacesCandidates, buildFullLocation } = require('./places.service');
+ const { detectWebsiteInfo } = require('./websiteDetect.service');
+@@ -415,6 +416,7 @@
+         }))
+       );
+ 
++      syncLeads(docs);
+       state.totalLeadsSaved = docs.length;
+     }
+   } catch (err) {
+diff -ruN a/server/src/services/places.service.js b/server/src/services/places.service.js
+--- a/server/src/services/places.service.js	2026-12-14 00:50:58.317295666 +0530
++++ b/server/src/services/places.service.js	2026-12-14 00:51:03.745465685 +0530
+@@ -1,6 +1,7 @@
+ const axios = require('axios');
+ const crypto = require('crypto');
+ const Lead = require('../models/Lead');
++const { syncLeads } = require('./sampleBuildSync.service');
+ const SeenPlace = require('../models/SeenPlace');
+ const { detectWebsiteInfo } = require('./websiteDetect.service');
+ const { computeLeadScore } = require('./scoring.service');
+@@ -428,6 +429,7 @@
+       },
+     }));
+     await Lead.bulkWrite(bulkOps);
++    syncLeads(placeDocs);
+   }
+ 
+   // Return leads with the HOTTEST leads first (highest leadScore, reviewCount, and rating)
+diff -ruN a/server/src/services/sampleBuildSync.service.js b/server/src/services/sampleBuildSync.service.js
+--- a/server/src/services/sampleBuildSync.service.js	1970-01-01 05:30:00.000000000 +0530
++++ b/server/src/services/sampleBuildSync.service.js	2026-12-14 00:51:03.745541560 +0530
+@@ -0,0 +1,54 @@
++/**
++ * Sends leads to the make4yu Sample Builds dashboard (https://samplebuild.make4yu.com).
++ * Fire-and-forget: it never slows down or breaks a search. Does nothing unless
++ * SAMPLEBUILD_URL and SAMPLEBUILD_INGEST_KEY are set in server/.env.
++ */
++const URL_ = (process.env.SAMPLEBUILD_URL || '').replace(/\/$/, '');
++const KEY = process.env.SAMPLEBUILD_INGEST_KEY || '';
++const enabled = () => !!(URL_ && KEY);
++
++let queue = [];
++let timer = null;
++
++function slim(l) {
++  if (!l || !l.name) return null;
++  return {
++    place_id: l.place_id, name: l.name, category: l.category, address: l.address, country: l.country,
++    phone: l.phone, email: l.email, rating: l.rating, reviewCount: l.reviewCount, mapsUrl: l.mapsUrl,
++    websiteUrl: l.websiteUrl, websiteStatus: l.websiteStatus, leadScore: l.leadScore, scoreLabel: l.scoreLabel,
++    lat: l.lat, lng: l.lng, openingHours: l.openingHours, searchQuery: l.searchQuery, source: l.source,
++    sourceUrl: l.sourceUrl, intentSignal: l.intentSignal, pipelineStatus: l.pipelineStatus,
++    analysis: l.analysis && !l.analysis.error ? l.analysis : undefined,
++    pitchPlaybook: l.pitchPlaybook || undefined,
++  };
++}
++
++async function flush() {
++  timer = null;
++  const batch = queue.splice(0, 200);
++  if (!batch.length) return;
++  try {
++    const res = await fetch(`${URL_}/api/ingest`, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json', 'x-ingest-key': KEY },
++      body: JSON.stringify({ leads: batch }),
++      signal: AbortSignal.timeout(15000),
++    });
++    if (!res.ok) console.warn('[samplebuild] ingest failed', res.status, (await res.text()).slice(0, 200));
++  } catch (err) {
++    console.warn('[samplebuild] ingest error', err.message);
++  }
++  if (queue.length) timer = setTimeout(flush, 200);
++}
++
++/** Queue leads (plain objects or mongoose docs) to send. */
++function syncLeads(leads) {
++  if (!enabled() || !leads) return;
++  for (const l of [].concat(leads)) {
++    const s = slim(l && typeof l.toObject === 'function' ? l.toObject() : l);
++    if (s) queue.push(s);
++  }
++  if (!timer) timer = setTimeout(flush, 1500);
++}
++
++module.exports = { syncLeads };

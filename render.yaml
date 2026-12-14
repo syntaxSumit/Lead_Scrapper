@@ -32,6 +32,10 @@ services:
         value: https://make4yu.com
       - key: AGENCY_OFFER
         value: 2 free sample designs before you pay, live in about 7 days, client edits their own site, live dashboard included.
+      - key: SAMPLEBUILD_URL
+        value: https://samplebuild.make4yu.com
+      - key: SAMPLEBUILD_INGEST_KEY
+        sync: false
       - key: GCP_PROJECT_ID
         sync: false
       - key: GCP_SERVICE_ACCOUNT_KEY
